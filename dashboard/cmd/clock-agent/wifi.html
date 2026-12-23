@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Smart Clock · Wi-Fi</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f4f4f2; --panel:#fff; --line:#dcdcd6; --ink:#1d1d1b; --muted:#6b6b66; --ok:#2e7d4f; --bad:#b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#161716; --panel:#1f201f; --line:#363735; --ink:#ececea; --muted:#a3a39d; --ok:#6cc08b; --bad:#f08a80; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.45 system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width:440px; margin:0 auto; padding:20px 16px 40px; }
+  h1 { font-size:20px; margin:0 0 2px; }
+  .muted { color:var(--muted); font-size:14px; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:14px; margin-top:16px; }
+  label { display:block; font-size:14px; color:var(--muted); margin:10px 0 4px; }
+  select, input, button { width:100%; font:inherit; padding:10px; border:1px solid var(--line); border-radius:6px; background:var(--panel); color:var(--ink); }
+  button { margin-top:14px; background:var(--ink); color:var(--bg); border:0; font-weight:600; }
+  button.link { background:none; color:var(--ink); text-decoration:underline; width:auto; padding:0; margin-top:8px; font-weight:400; font-size:14px; }
+  button:disabled { opacity:.5; }
+  #msg { margin-top:12px; min-height:1.4em; }
+  .ok { color:var(--ok); } .bad { color:var(--bad); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Wi-Fi de l'horloge</h1>
+  <div class="muted">Smart Clock {{SERIAL}}</div>
+  <div class="panel">
+    <label for="net">Réseau</label>
+    <select id="net"><option value="">Recherche…</option></select>
+    <button class="link" id="rescan" type="button">Chercher à nouveau</button>
+    <div id="other" hidden>
+      <label for="ssid">Nom du réseau</label>
+      <input id="ssid" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="32">
+    </div>
+    <label for="pass">Mot de passe</label>
+    <input id="pass" type="password" autocomplete="off" maxlength="63">
+    <label><input id="show" type="checkbox" style="width:auto"> Afficher le mot de passe</label>
+    <button id="go" type="button">Connecter l'horloge</button>
+    <div id="msg" class="muted"></div>
+  </div>
+  <p class="muted">L'horloge garde aussi les réseaux qu'elle connaît déjà. Si celui-ci ne marche pas, elle revient à l'ancien. Une fois connectée, ce Wi-Fi disparaît : reconnecte ton téléphone à ton réseau habituel.</p>
+</main>
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+const msg = (t, cls = "muted") => { $("#msg").textContent = t; $("#msg").className = cls; };
+async function load(fresh) {
+  try {
+    const list = await (await fetch("/api/networks" + (fresh ? "?fresh=1" : ""))).json();
+    const sel = $("#net");
+    sel.textContent = "";
+    for (const n of list) {
+      const o = document.createElement("option");
+      o.value = n.ssid;
+      o.textContent = `${n.ssid}${n.secure ? "" : " (ouvert)"} · ${n.band}`;
+      sel.append(o);
+    }
+    const o = document.createElement("option");
+    o.value = ""; o.textContent = "Autre réseau…";
+    sel.append(o);
+    $("#other").hidden = sel.value !== "";
+  } catch { msg("Impossible de lister les réseaux.", "bad"); }
+}
+$("#net").onchange = () => ($("#other").hidden = $("#net").value !== "");
+$("#rescan").onclick = () => { msg("Recherche…"); load(true).then(() => msg("")); };
+$("#show").onchange = (e) => ($("#pass").type = e.target.checked ? "text" : "password");
+$("#go").onclick = async () => {
+  const ssid = $("#net").value || $("#ssid").value.trim();
+  if (!ssid) return msg("Choisis ou tape un nom de réseau.", "bad");
+  $("#go").disabled = true;
+  try {
+    const r = await fetch("/api/connect", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ssid, password: $("#pass").value }) });
+    if (!r.ok) throw new Error(await r.text());
+    msg("L'horloge essaie de se connecter (jusqu'à une minute)…");
+    poll(ssid, Date.now());
+  } catch (e) { msg(e.message, "bad"); $("#go").disabled = false; }
+};
+function poll(ssid, t0) {
+  const tick = async () => {
+    try {
+      const s = await (await fetch("/api/state")).json();
+      if (s.ssid === ssid && s.state === "ok") { msg(`Connectée à « ${ssid} ». Ce Wi-Fi va s'éteindre.`, "ok"); return; }
+      if (s.ssid === ssid && s.state === "failed") { msg(`Échec : ${s.message}`, "bad"); $("#go").disabled = false; return; }
+    } catch {
+      msg("La connexion avec l'horloge est coupée : regarde son écran pour le résultat.");
+    }
+    if (Date.now() - t0 < 120000) setTimeout(tick, 2000);
+    else { msg("Pas de réponse : regarde l'écran de l'horloge."); $("#go").disabled = false; }
+  };
+  setTimeout(tick, 2000);
+}
+load(false);
+</script>
+</body>
+</html>

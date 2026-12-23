@@ -1,0 +1,10 @@
+{"latitude":45.6,"longitude":4.8,"timezone":"Europe/Paris",
+ "current":{"time":"2026-08-20T15:00","interval":3600,"european_aqi":47.4},
+ "hourly":{"time":["2026-08-20T00:00","2026-08-20T08:00","2026-08-20T14:00","2026-08-20T20:00"],
+  "uv_index":[0.0,2.1,7.4,0.3],
+  "alder_pollen":[0.0,0.0,0.0,0.0],
+  "birch_pollen":[0.0,0.0,0.0,0.0],
+  "grass_pollen":[3.0,12.0,18.0,6.0],
+  "mugwort_pollen":[0.0,1.0,2.0,null],
+  "olive_pollen":[0.0,0.0,0.0,0.0],
+  "ragweed_pollen":[2.0,35.0,61.0,9.0]}}

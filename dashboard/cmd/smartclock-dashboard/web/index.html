@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart Clock</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='9' fill='none' stroke='%23555' stroke-width='2'/%3E%3Cpath d='M12 7v5l3 2' stroke='%23555' stroke-width='2' fill='none'/%3E%3C/svg%3E">
+</head>
+<body>
+<header id="top" hidden>
+  <a class="brand" href="#/">Smart Clock</a>
+  <nav>
+    <a href="#/" data-nav="clocks">Horloges</a>
+    <a href="#/pair" data-nav="pair">Associer<span id="pending-badge" class="count" hidden></span></a>
+    <a href="#/updates" data-nav="updates">Mises à jour</a>
+    <a href="#/simulator" data-nav="simulator">Simulateur</a>
+    <a href="#/settings" data-nav="settings">Réglages</a>
+  </nav>
+</header>
+<main id="app"></main>
+<div id="toast" hidden></div>
+<script src="sim.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

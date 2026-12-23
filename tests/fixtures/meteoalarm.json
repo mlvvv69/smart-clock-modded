@@ -1,0 +1,22 @@
+{"warnings":[
+ {"alert":{"identifier":"a","info":[
+  {"language":"fr-FR","event":"Vigilance orange orages","onset":"2026-08-20T14:00:00+02:00","expires":"2026-08-21T06:00:00+02:00",
+   "parameter":[{"valueName":"awareness_level","value":"3; orange; Severe"}],
+   "area":[{"areaDesc":"Rhône"},{"areaDesc":"Ain"}]},
+  {"language":"en-GB","event":"Severe thunderstorm warning","onset":"2026-08-20T14:00:00+02:00","expires":"2026-08-21T06:00:00+02:00",
+   "parameter":[{"valueName":"awareness_level","value":"3; orange; Severe"}],
+   "area":[{"areaDesc":"Rhône"},{"areaDesc":"Ain"}]}]}},
+ {"alert":{"identifier":"b","info":[
+  {"language":"fr-FR","event":"Vigilance jaune canicule","onset":"2026-08-20T06:00:00+02:00","expires":"2026-08-22T06:00:00+02:00",
+   "parameter":[{"valueName":"awareness_level","value":"2; yellow; Moderate"}],
+   "area":[{"areaDesc":"Rhône"},{"areaDesc":"Bouches-du-Rhône"}]}]}},
+ {"alert":{"identifier":"c","info":[
+  {"language":"fr-FR","event":"Vigilance orange pluie-inondation","onset":"2026-08-20T06:00:00+02:00","expires":"2026-08-20T12:00:00+02:00",
+   "parameter":[{"valueName":"awareness_level","value":"3; orange; Severe"}],
+   "area":[{"areaDesc":"Rhône"}]}]}},
+ {"alert":{"identifier":"d","info":[
+  {"language":"fr-FR","event":"Vigilance jaune vent-violent","onset":"2026-08-20T06:00:07+02:00","expires":"2026-08-20T06:00:00+02:00",
+   "parameter":[{"valueName":"awareness_level","value":"1; green; Minor"}],"responseType":["AllClear"],
+   "area":[{"areaDesc":"Rhône"}]}]}},
+ {"alert":{"identifier":"e"}}
+]}

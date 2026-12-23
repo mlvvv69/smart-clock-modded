@@ -1,0 +1,121 @@
+method return time=1797200000.123456 sender=:1.3 -> destination=:1.42 serial=88 reply_serial=2
+   array [
+      dict entry(
+         object path "/org/bluez"
+         array [
+            dict entry(
+               string "org.freedesktop.DBus.Introspectable"
+               array [
+               ]
+            )
+            dict entry(
+               string "org.bluez.AgentManager1"
+               array [
+               ]
+            )
+         ]
+      )
+      dict entry(
+         object path "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF"
+         array [
+            dict entry(
+               string "org.bluez.Device1"
+               array [
+                  dict entry(
+                     string "Address"
+                     variant                         string "AA:BB:CC:DD:EE:FF"
+                  )
+                  dict entry(
+                     string "Alias"
+                     variant                         string "Téléphone"
+                  )
+                  dict entry(
+                     string "Connected"
+                     variant                         boolean true
+                  )
+               ]
+            )
+            dict entry(
+               string "org.bluez.MediaControl1"
+               array [
+                  dict entry(
+                     string "Connected"
+                     variant                         boolean true
+                  )
+                  dict entry(
+                     string "Player"
+                     variant                         object path "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF/player0"
+                  )
+               ]
+            )
+         ]
+      )
+      dict entry(
+         object path "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF/player0"
+         array [
+            dict entry(
+               string "org.freedesktop.DBus.Introspectable"
+               array [
+               ]
+            )
+            dict entry(
+               string "org.bluez.MediaPlayer1"
+               array [
+                  dict entry(
+                     string "Name"
+                     variant                         string "Deezer"
+                  )
+                  dict entry(
+                     string "Type"
+                     variant                         string "Audio"
+                  )
+                  dict entry(
+                     string "Subtype"
+                     variant                         string "Audio Book"
+                  )
+                  dict entry(
+                     string "Status"
+                     variant                         string "playing"
+                  )
+                  dict entry(
+                     string "Position"
+                     variant                         uint32 61234
+                  )
+                  dict entry(
+                     string "Track"
+                     variant                         array [
+                           dict entry(
+                              string "Title"
+                              variant                                 string "Lune "rousse" & ciel"
+                           )
+                           dict entry(
+                              string "Artist"
+                              variant                                 string "Zoé Nuit"
+                           )
+                           dict entry(
+                              string "Album"
+                              variant                                 string "Été / Hiver"
+                           )
+                           dict entry(
+                              string "Genre"
+                              variant                                 string ""
+                           )
+                           dict entry(
+                              string "TrackNumber"
+                              variant                                 uint32 3
+                           )
+                           dict entry(
+                              string "Duration"
+                              variant                                 uint32 213000
+                           )
+                        ]
+                  )
+                  dict entry(
+                     string "Device"
+                     variant                         object path "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF"
+                  )
+               ]
+            )
+         ]
+      )
+   ]

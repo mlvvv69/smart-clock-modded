@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+# A stand-in for wpa_cli in the PC tests of clock-agent's Wi-Fi (tests/test-wifi.sh and the
+# Go tests): the networks around are in $CLOCK_ROOT/wpa-world.json, {"ssid": "passphrase"}
+# ("" for an open one); the saved ones and the connection in $CLOCK_ROOT/wpa-state.json.
+# Connecting works when the saved key is the one wpa_passphrase would derive.
+import hashlib, json, os, sys
+
+root = os.environ["CLOCK_ROOT"]
+world = json.load(open(os.path.join(root, "wpa-world.json")))
+state_file = os.path.join(root, "wpa-state.json")
+try:
+    st = json.load(open(state_file))
+except FileNotFoundError:
+    st = {"nets": [], "next": 0, "current": None, "last": "SCANNING"}
+
+args = sys.argv[1:]
+while args and args[0] in ("-p", "-i"):
+    args = args[2:]
+cmd, rest = args[0], args[1:]
+
+
+def key(ssid, pw):
+    return hashlib.pbkdf2_hmac("sha1", pw.encode(), ssid.encode(), 4096, 32).hex()
+
+
+def works(n):
+    if n["ssid"] not in world:
+        return "SCANNING"
+    pw = world[n["ssid"]]
+    if pw == "":
+        return "COMPLETED" if n.get("key_mgmt") == "NONE" else "4WAY_HANDSHAKE"
+    return "COMPLETED" if n.get("psk") == key(n["ssid"], pw) else "4WAY_HANDSHAKE"
+
+
+def connect():
+    st["current"], st["last"] = None, "SCANNING"
+    for n in sorted(st["nets"], key=lambda n: -int(n.get("priority", 0))):
+        if n.get("disabled"):
+            continue
+        r = works(n)
+        if r == "COMPLETED":
+            st["current"] = n["id"]
+            return
+        if r == "4WAY_HANDSHAKE":
+            st["last"] = r
+
+
+def find(i):
+    for n in st["nets"]:
+        if n["id"] == int(i):
+            return n
+    print("FAIL")
+    sys.exit(0)
+
+
+out = "OK"
+if cmd == "ping":
+    out = "PONG"
+elif cmd == "status":
+    cur = [n for n in st["nets"] if n["id"] == st["current"]]
+    if cur:
+        n = cur[0]
+        ip = "192.168.%d.47" % (sum(n["ssid"].encode()) % 200 + 1)
+        out = "wpa_state=COMPLETED\nssid=%s\nip_address=%s" % (n["ssid"], ip)
+    else:
+        out = "wpa_state=%s" % st["last"]
+elif cmd == "list_networks":
+    lines = ["network id / ssid / bssid / flags"]
+    for n in st["nets"]:
+        fl = "[CURRENT]" if n["id"] == st["current"] else ("[DISABLED]" if n.get("disabled") else "")
+        lines.append("%d\t%s\tany\t%s" % (n["id"], n["ssid"], fl))
+    out = "\n".join(lines)
+elif cmd == "add_network":
+    st["nets"].append({"id": st["next"], "ssid": "", "disabled": True})
+    out = str(st["next"])
+    st["next"] += 1
+elif cmd == "set_network":
+    n, k, v = find(rest[0]), rest[1], rest[2]
+    if k == "ssid":
+        v = v[1:-1] if v.startswith('"') else bytes.fromhex(v).decode()
+    n[k] = v
+elif cmd == "get_network":
+    out = str(find(rest[0]).get(rest[1], "FAIL"))
+elif cmd == "select_network":
+    for n in st["nets"]:
+        n["disabled"] = n["id"] != int(rest[0])
+    connect()
+elif cmd == "enable_network":
+    for n in st["nets"]:
+        if rest[0] == "all" or n["id"] == int(rest[0]):
+            n["disabled"] = False
+    if st["current"] is None:
+        connect()
+elif cmd == "remove_network":
+    find(rest[0])
+    st["nets"] = [n for n in st["nets"] if n["id"] != int(rest[0])]
+    if st["current"] == int(rest[0]):
+        connect()
+elif cmd == "reassociate":
+    connect()
+elif cmd == "save_config":
+    conf = ["ctrl_interface=/run/wpa_supplicant", "update_config=1"]
+    for n in st["nets"]:
+        conf.append("network={")
+        conf += ["\t%s=%s" % (k, v) for k, v in n.items() if k not in ("id", "disabled")]
+        conf.append("}")
+    p = os.path.join(root, "etc/wpa_supplicant/wpa_supplicant.conf")
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    open(p, "w").write("\n".join(conf) + "\n")
+elif cmd == "scan":
+    pass
+elif cmd == "scan_results":
+    lines = ["bssid / frequency / signal level / flags / ssid"]
+    for i, (s, pw) in enumerate(world.items()):
+        lines.append("02:00:00:00:00:%02x\t%d\t%d\t%s\t%s" % (i, 2437 if i % 2 == 0 else 5180, -40 - 7 * i,
+                                                          "[ESS]" if pw == "" else "[WPA2-PSK-CCMP][ESS]", s))
+    out = "\n".join(lines)
+else:
+    out = "UNKNOWN COMMAND"
+
+json.dump(st, open(state_file, "w"))
+print(out)
