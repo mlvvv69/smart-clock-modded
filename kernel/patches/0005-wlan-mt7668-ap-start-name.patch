@@ -1,0 +1,18 @@
+wlan gen4-mt7668: AP_START leaves rSetP2P.name uninitialised
+
+The AP_START driver command (SIOCDEVPRIVATE+1, "AP_START 1") passes rSetP2P to
+set_p2p_mode_handler() without setting .name, and p2pSetMode() then uses whatever was on
+the stack as the AP interface name. Set it to NULL so the interface is named ap0.
+
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen4-mt7668/os/linux/gl_wext_priv.c b/drivers/misc/mediatek/connectivity/wlan/gen4-mt7668/os/linux/gl_wext_priv.c
+index c9ab40e7..3e3bfbd8 100755
+--- a/drivers/misc/mediatek/connectivity/wlan/gen4-mt7668/os/linux/gl_wext_priv.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen4-mt7668/os/linux/gl_wext_priv.c
+@@ -7254,6 +7254,7 @@ int priv_driver_set_ap_start(IN struct net_device *prNetDev, IN char *pcCommand,
+ 			rSetP2P.u4Enable = 0;
+ 		} else
+ 			rSetP2P.u4Enable = 1;
++		rSetP2P.name = NULL;	/* else p2pSetMode() takes stack garbage as the ifname */
+ 
+ 		set_p2p_mode_handler(prNetDev, rSetP2P);
+ 	}

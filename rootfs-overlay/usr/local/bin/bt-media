@@ -1,0 +1,217 @@
+#!/bin/sh
+# Now playing from a phone connected over Bluetooth, for the clock face. The phone plays
+# through the clock (A2DP, bluez-alsa); its track, state and position come over AVRCP, which
+# BlueZ shows as an org.bluez.MediaPlayer1 object.
+#
+#   bt-media                 poll BlueZ once a second (from inittab): writes /run/clock/media
+#   bt-media play_pause|play|pause|next|previous|stop    control the phone's player
+#   bt-media --once          poll once
+#   bt-media --parse FILE    print what a dbus-send GetManagedObjects dump gives
+#   bt-media --cover-query ARTIST TITLE                  print the cover search URL
+#
+# /run/clock/media is key=value lines, as ha-media writes it: state (playing, paused or
+# idle), title, artist, album, duration and position (seconds; position as of position_at,
+# Unix time), cover (an image file, or empty), plus source (the app, e.g. "Spotify").
+#
+# AVRCP has no cover art before 1.6 and few phones send it, so covers are looked up by artist
+# and title in Deezer's public catalogue (iTunes as a fallback), converted with djpeg to PPM
+# (any JPEG, progressive ones too) and kept in /run/clock/covers. This sends the artist and
+# title to those services; COVER_LOOKUP=0 in /etc/clock/bt-media.conf turns it off.
+RUN=${BT_MEDIA_RUN:-/run/clock}
+OUT=$RUN/media
+COVERS=$RUN/covers
+DBUS_SEND=${DBUS_SEND:-dbus-send}
+[ -r /etc/clock/bt-media.conf ] && [ -z "${BT_MEDIA_RUN:-}" ] && . /etc/clock/bt-media.conf
+COVER_LOOKUP=${COVER_LOOKUP:-1}
+KEEP_COVERS=30
+
+objects() {
+	$DBUS_SEND --system --print-reply --dest=org.bluez / \
+		org.freedesktop.DBus.ObjectManager.GetManagedObjects 2>/dev/null
+}
+
+# dbus-send's dump of GetManagedObjects -> the player to show, as key=value lines. dbus-send
+# prints strings between quotes without escaping them, so a value is everything between the
+# first and the last quote of its line.
+parse() {
+	awk '
+	function val(s) {
+		sub(/^[ \t]*/, "", s)
+		sub(/^variant[ \t]+/, "", s)
+		if (s ~ /^(string|object path) "/) {
+			sub(/^[^"]*"/, "", s)
+			sub(/"$/, "", s)
+			return s
+		}
+		sub(/^[a-z0-9]+ /, "", s)
+		return s
+	}
+	$1 == "object" && $2 == "path" { obj = val($0); iface = ""; key = ""; next }
+	$1 == "string" { key = val($0); next }
+	$1 == "array" && key ~ /^org\.bluez\./ { iface = key; key = ""; next }
+	$1 == "variant" && key != "" {
+		v = val($0)
+		if (iface == "org.bluez.MediaPlayer1") {
+			if (!(obj in seen)) { seen[obj] = 1; order[++n] = obj }
+			prop[obj, key] = v
+		} else if (iface == "org.bluez.MediaControl1" && key == "Connected" && v == "true")
+			ctl = obj
+		key = ""
+		next
+	}
+	END {
+		best = ""
+		for (i = 1; i <= n; i++) {
+			s = prop[order[i], "Status"]
+			if (s == "playing" || s == "forward-seek" || s == "reverse-seek") { best = order[i]; break }
+		}
+		if (best == "" && n > 0)
+			best = order[1]
+		s = prop[best, "Status"]
+		state = "idle"
+		if (s == "playing" || s == "forward-seek" || s == "reverse-seek")
+			state = "playing"
+		else if (s == "paused")
+			state = "paused"
+		dev = prop[best, "Device"]
+		if (dev == "")
+			dev = ctl
+		d = prop[best, "Duration"]; p = prop[best, "Position"]
+		print "path=" best
+		print "device=" dev
+		print "state=" state
+		print "title=" prop[best, "Title"]
+		print "artist=" prop[best, "Artist"]
+		print "album=" prop[best, "Album"]
+		print "duration=" ((d + 0 > 0) ? int(d / 1000) : "")
+		print "position=" ((p != "" && p + 0 < 4294967295) ? int(p / 1000) : "")
+		src = prop[best, "Name"]
+		print "source=" ((src != "") ? src : (best != "" ? "Bluetooth" : ""))
+	}' "${1:--}"
+}
+
+field() {	# key, from $info
+	printf '%s\n' "$info" | sed -n "s/^$1=//p" | head -n 1
+}
+
+# ---- covers ---------------------------------------------------------------------------------
+TITLE_CLEAN='def clean: gsub(" *[(\\[][^)\\]]*(feat\\.|ft\\.|with |remaster|version|edit|live|mix|mono|stereo|deluxe|bonus)[^)\\]]*[)\\]]"; ""; "i")
+	| sub(" - [^-]*(remaster|version|edit|live|mix|mono|stereo).*$"; ""; "i");'
+
+cover_query() {	# artist title: Deezer, artist and title fields
+	jq -rn --arg a "$1" --arg t "$2" "$TITLE_CLEAN"'
+		"https://api.deezer.com/search/track?limit=1&q=" + ("artist:\"\($a)\" track:\"\($t | clean)\"" | @uri)'
+}
+
+cover_query_loose() {	# artist title: Deezer, free text
+	jq -rn --arg a "$1" --arg t "$2" "$TITLE_CLEAN"'
+		"https://api.deezer.com/search/track?limit=1&q=" + ("\($a) \($t | clean)" | @uri)'
+}
+
+itunes_query() {	# artist title
+	jq -rn --arg a "$1" --arg t "$2" "$TITLE_CLEAN"'
+		"https://itunes.apple.com/search?media=music&entity=song&limit=1&term=" + ("\($a) \($t | clean)" | @uri)'
+}
+
+fetch_cover() {	# artist title out.ppm
+	url=
+	for q in "$(cover_query "$1" "$2")" "$(cover_query_loose "$1" "$2")"; do
+		url=$(wget -q -T 10 -O - "$q" 2>/dev/null |
+			jq -r '.data[0].album.cover_big // .data[0].album.cover_medium // empty' 2>/dev/null)
+		[ -n "$url" ] && break
+	done
+	[ -n "$url" ] || url=$(wget -q -T 10 -O - "$(itunes_query "$1" "$2")" 2>/dev/null |
+		jq -r '.results[0].artworkUrl100 // empty | sub("100x100bb"; "500x500bb")' 2>/dev/null)
+	[ -n "$url" ] || return 1
+	wget -q -T 15 -O "$3.jpg" "$url" && djpeg -pnm "$3.jpg" > "$3.part" 2>/dev/null &&
+		[ "$(head -c 2 "$3.part")" = P6 ] && mv "$3.part" "$3"
+	ok=$?
+	rm -f "$3.jpg" "$3.part"
+	return $ok
+}
+
+# Prints the cover file for this track when it's there; otherwise starts fetching it in the
+# background (at most one fetch per album, and a failed one is retried after 10 minutes).
+cover_for() {	# artist album title
+	[ -n "$1$3" ] || return 0
+	key=$(printf '%s|%s' "$1" "${2:-$3}" | md5sum | cut -c1-16)
+	f=$COVERS/$key.ppm
+	[ -s "$f" ] && { echo "$f"; return 0; }
+	[ "$COVER_LOOKUP" = 1 ] || return 0
+	mkdir -p "$COVERS"
+	[ -n "$(find "$COVERS/$key.busy" -mmin +2 2>/dev/null)" ] && rm -f "$COVERS/$key.busy"
+	[ -n "$(find "$COVERS/$key.none" -mmin +10 2>/dev/null)" ] && rm -f "$COVERS/$key.none"
+	[ -e "$COVERS/$key.busy" ] || [ -e "$COVERS/$key.none" ] && return 0
+	touch "$COVERS/$key.busy"
+	(
+		fetch_cover "$1" "$3" "$f" || touch "$COVERS/$key.none"
+		rm -f "$COVERS/$key.busy"
+		ls -t "$COVERS"/*.ppm 2>/dev/null | sed "1,${KEEP_COVERS}d" | xargs -r rm -f
+	) >/dev/null 2>&1 &
+	return 0
+}
+
+# ---- polling ----------------------------------------------------------------------------------
+last_key=
+last_pos=
+last_at=0
+poll() {
+	info=$(objects | parse)
+	state=$(field state) title=$(field title) artist=$(field artist) album=$(field album)
+	duration=$(field duration) position=$(field position) source=$(field source)
+	cover=
+	[ "$state" = idle ] || cover=$(cover_for "$artist" "$album" "$title")
+	now=$(date +%s)
+	key="$state|$title|$artist|$album|$duration|$source|$cover"
+	write=0
+	if [ "$key" != "$last_key" ] || [ ! -e "$OUT" ]; then
+		write=1
+	elif [ "$state" = playing ] && [ -n "$position" ] && [ -n "$last_pos" ]; then
+		drift=$((position - last_pos - (now - last_at)))
+		[ $drift -gt 2 ] || [ $drift -lt -2 ] && write=1
+	elif [ "$state" != playing ] && [ "$position" != "$last_pos" ]; then
+		write=1
+	fi
+	[ $write = 1 ] || return 0
+	mkdir -p "$RUN"
+	printf 'state=%s\ntitle=%s\nartist=%s\nalbum=%s\nduration=%s\nposition=%s\nposition_at=%s\ncover=%s\nsource=%s\n' \
+		"$state" "$title" "$artist" "$album" "$duration" "$position" "$now" "$cover" "$source" \
+		> "$OUT.tmp" && mv "$OUT.tmp" "$OUT"
+	last_key=$key last_pos=$position last_at=$now
+}
+
+control() {	# play_pause|play|pause|next|previous|stop
+	info=$(objects | parse)
+	path=$(field path) device=$(field device)
+	case "$1" in
+	play_pause) [ "$(field state)" = playing ] && m=Pause || m=Play ;;
+	play) m=Play ;;
+	pause) m=Pause ;;
+	next) m=Next ;;
+	previous) m=Previous ;;
+	stop) m=Stop ;;
+	esac
+	if [ -n "$path" ]; then
+		$DBUS_SEND --system --print-reply --dest=org.bluez "$path" "org.bluez.MediaPlayer1.$m" >/dev/null
+	elif [ -n "$device" ]; then
+		$DBUS_SEND --system --print-reply --dest=org.bluez "$device" "org.bluez.MediaControl1.$m" >/dev/null
+	else
+		echo "bt-media: no phone connected" >&2
+		return 1
+	fi
+}
+
+case "${1:-}" in
+play_pause|play|pause|next|previous|stop) control "$1"; exit ;;
+--once) poll; exit ;;
+--parse) parse "$2"; exit ;;
+--cover-query) cover_query "$2" "$3"; exit ;;
+'') ;;
+*) echo "usage: bt-media [play_pause | play | pause | next | previous | stop]" >&2; exit 2 ;;
+esac
+
+while :; do
+	poll
+	# once a second while a phone is connected, more slowly otherwise
+	if [ -n "$(field device)" ]; then sleep 1; else sleep 3; fi
+done

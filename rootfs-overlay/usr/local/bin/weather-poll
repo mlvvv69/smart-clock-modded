@@ -1,0 +1,147 @@
+#!/bin/sh
+# Weather for the clock face from Open-Meteo (free, no account, no key). The place is set in
+# /etc/clock/weather.conf (LATITUDE, LONGITUDE). Writes the same files as ha-poll:
+#   /run/clock/weather   line 1: the condition, as Home Assistant names it (the icon to
+#                        draw; "-night" variants after sunset); line 2: the text to show,
+#                        e.g. "6°  Couvert"
+#   /run/clock/forecast  one day per line, today first: condition|day|high|low
+#   /run/clock/today     key=value lines, for the rain announced on the clock, the morning's
+#                        summary and the clock faces:
+#                        rain_start=, rain_end= the next rain (or the one falling now), in
+#                          seconds since 1970; rain_end empty when it lasts past the next
+#                          hours; both empty: no rain for 4 hours
+#                        rain_kind= rain, heavy or snow
+#                        sunrise=, sunset= (HH:MM), daylight= seconds, daylight_diff= how
+#                          many more than the day before (from tomorrow's: they're alike)
+#                        feels=, high=, low= °C, wind=, gusts= km/h, rain_prob= %, rain_mm=
+#                        tomorrow= condition|text|high|low
+# With a Home Assistant token and HA_WEATHER in /etc/clock/ha.conf it hands over to ha-poll
+# instead (leave HA_WEATHER empty to keep Open-Meteo while using Home Assistant for music).
+#
+#   weather-poll                  run (from inittab): every 10 minutes, every minute
+#                                 while there's no answer (no network, or the clock's time
+#                                 isn't set yet so HTTPS fails)
+#   weather-poll --convert FILE   print what an Open-Meteo reply becomes (weather lines,
+#                                 "--", forecast lines, "--", today's lines)
+#   weather-poll --url            print the request URL
+CONF=${WEATHER_CONF:-/etc/clock/weather.conf}
+HA_CONF=/etc/clock/ha.conf
+OUT=/run/clock
+INTERVAL=600
+RETRY=60
+
+url() {
+	LATITUDE=48.8566 LONGITUDE=2.3522
+	[ -r "$CONF" ] && . "$CONF"
+	echo "https://api.open-meteo.com/v1/forecast?latitude=$LATITUDE&longitude=$LONGITUDE&current=temperature_2m,weather_code,is_day,apparent_temperature,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,daylight_duration,precipitation_sum,precipitation_probability_max,wind_gusts_10m_max&minutely_15=precipitation,snowfall&forecast_minutely_15=17&timezone=auto&forecast_days=5"
+}
+
+# WMO weather codes (https://open-meteo.com/en/docs) to Home Assistant's condition names,
+# which pick the icon, and short French texts. Day names are worked out here rather than
+# with strftime("%a"), which is English whatever the locale.
+convert() {
+	jq -r '
+	def cond($c; $day):
+		({"0": "sunny", "1": "sunny", "2": "partlycloudy", "3": "cloudy",
+		  "45": "fog", "48": "fog",
+		  "51": "rainy", "53": "rainy", "55": "rainy", "56": "snowy-rainy", "57": "snowy-rainy",
+		  "61": "rainy", "63": "rainy", "65": "pouring", "66": "snowy-rainy", "67": "snowy-rainy",
+		  "71": "snowy", "73": "snowy", "75": "snowy", "77": "snowy",
+		  "80": "rainy", "81": "rainy", "82": "pouring", "85": "snowy", "86": "snowy",
+		  "95": "lightning-rainy", "96": "lightning-rainy", "99": "lightning-rainy"}
+		 [$c | tostring] // "exceptional")
+		| if $day then .
+		  elif . == "sunny" then "clear-night"
+		  elif . == "partlycloudy" then "partlycloudy-night"
+		  else . end;
+	def text($c; $day):
+		{"0": (if $day then "Ensoleillé" else "Ciel dégagé" end),
+		 "1": (if $day then "Plutôt ensoleillé" else "Plutôt dégagé" end),
+		 "2": (if $day then "Éclaircies" else "Quelques nuages" end),
+		 "3": "Couvert", "45": "Brouillard", "48": "Brouillard givrant",
+		 "51": "Bruine", "53": "Bruine", "55": "Bruine forte",
+		 "56": "Bruine verglaçante", "57": "Bruine verglaçante",
+		 "61": "Pluie faible", "63": "Pluie", "65": "Forte pluie",
+		 "66": "Pluie verglaçante", "67": "Pluie verglaçante",
+		 "71": "Neige faible", "73": "Neige", "75": "Forte neige", "77": "Neige en grains",
+		 "80": "Averses", "81": "Averses", "82": "Fortes averses",
+		 "85": "Averses de neige", "86": "Averses de neige",
+		 "95": "Orage", "96": "Orage et grêle", "99": "Orage et grêle"}
+		[$c | tostring] // "Temps inhabituel";
+	def deg: round | if . == 0 then 0 else . end;
+	def day($i):
+		if $i == 0 then "Auj."
+		else ["Dim.", "Lun.", "Mar.", "Mer.", "Jeu.", "Ven.", "Sam."]
+			[.daily.time[$i] | strptime("%Y-%m-%d") | mktime | gmtime | .[6]]
+		end;
+	# The next rain, from the quarters of an hour: each value is what falls in the 15 minutes
+	# before its time. The first one is over already. A dry quarter between two wet ones
+	# does not end the rain.
+	def rain:
+		(.utc_offset_seconds // 0) as $off
+		| [.minutely_15.time // [], .minutely_15.precipitation // [], .minutely_15.snowfall // []]
+		| transpose[1:]
+		| map({end: (.[0] | strptime("%Y-%m-%dT%H:%M") | mktime - $off), mm: (.[1] // 0), snow: (.[2] // 0)})
+		| . as $q
+		| ([range(0; length) | select($q[.].mm >= 0.1)] | first) as $a
+		| if $a == null then "rain_start=", "rain_end=", "rain_kind="
+		  else ([range($a; length) | select($q[.].mm < 0.1 and ($q[. + 1].mm // 0) < 0.1)] | first) as $b
+		  | ($q[$a:($b // length)]) as $wet
+		  | "rain_start=\($q[$a].end - 900)",
+		    "rain_end=\(if $b == null then "" else $q[$b].end - 900 end)",
+		    "rain_kind=\(if ($wet | map(.snow) | add) > 0 then "snow"
+				  elif ($wet | map(.mm) | max) >= 2 then "heavy" else "rain" end)"
+		  end;
+	def num: if type == "number" then round | if . == 0 then 0 else . end else "" end;
+
+	if (.current.weather_code | type) != "number" then error("no current weather") else . end
+	| (.current.is_day == 1) as $day
+	| cond(.current.weather_code; $day),
+	  "\(.current.temperature_2m | deg | tostring | sub("^-"; "−"))°  \(text(.current.weather_code; $day))",
+	  "--",
+	  (. as $r | range(0; .daily.time | length) as $i
+	   | "\(cond($r.daily.weather_code[$i]; true))|\($r | day($i))|\($r.daily.temperature_2m_max[$i] | deg)|\($r.daily.temperature_2m_min[$i] | deg)"),
+	  "--",
+	  rain,
+	  "sunrise=\(.daily.sunrise[0] // "" | .[11:16])",
+	  "sunset=\(.daily.sunset[0] // "" | .[11:16])",
+	  "daylight=\(.daily.daylight_duration[0] | num)",
+	  "daylight_diff=\(if .daily.daylight_duration[1] then .daily.daylight_duration | .[1] - .[0] else null end | num)",
+	  "feels=\(.current.apparent_temperature | num)",
+	  "high=\(.daily.temperature_2m_max[0] | num)",
+	  "low=\(.daily.temperature_2m_min[0] | num)",
+	  "wind=\(.current.wind_speed_10m | num)",
+	  "gusts=\(.daily.wind_gusts_10m_max[0] | num)",
+	  "rain_prob=\(.daily.precipitation_probability_max[0] | num)",
+	  "rain_mm=\(.daily.precipitation_sum[0] | num)",
+	  "tomorrow=\(if .daily.weather_code[1] then "\(cond(.daily.weather_code[1]; true))|\(text(.daily.weather_code[1]; true))|\(.daily.temperature_2m_max[1] | deg)|\(.daily.temperature_2m_min[1] | deg)" else "" end)"
+	' "$1"
+}
+
+case "${1:-}" in
+--convert) convert "$2"; exit ;;
+--url) url; exit ;;
+'') ;;
+*) echo "usage: weather-poll [--convert FILE | --url]" >&2; exit 2 ;;
+esac
+
+if [ -r "$HA_CONF" ] && grep -q '^HA_TOKEN=..' "$HA_CONF" && grep -q '^HA_WEATHER=..' "$HA_CONF"; then
+	exec /usr/local/bin/ha-poll
+fi
+
+mkdir -p $OUT
+while :; do
+	wait=$RETRY
+	if wget -q -T 20 -O $OUT/weather.json "$(url)" && res=$(convert $OUT/weather.json) &&
+	   [ -n "$res" ]; then
+		n=0
+		for f in weather forecast today; do	# the parts between the "--" lines
+			printf '%s\n' "$res" | awk -v n=$n '/^--$/ { i++; next } i == n' > $OUT/$f.tmp &&
+				mv $OUT/$f.tmp $OUT/$f
+			n=$((n + 1))
+		done
+		wait=$INTERVAL
+	fi
+	rm -f $OUT/weather.json
+	sleep $wait
+done

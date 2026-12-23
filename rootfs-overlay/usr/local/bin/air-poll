@@ -1,0 +1,171 @@
+#!/bin/sh
+# Air and warnings for the clock face, next to the weather: both free, no account, no key.
+#   - the air quality, the UV index and the pollens of the day, from Open-Meteo's air quality
+#     API (the place of /etc/clock/weather.conf: LATITUDE, LONGITUDE);
+#   - Météo-France's vigilance (weather warnings) for one département, through MeteoAlarm,
+#     where European weather services publish theirs (VIGILANCE in weather.conf: the
+#     département's name as Météo-France writes it, "Rhône"; empty for none).
+# It writes, for the clock face (key=value lines, each value level|word|detail):
+#   /run/clock/air        air=   the European air quality index: 1 Bon .. 6 Extrême
+#                         uv=    today's highest UV index: 1 Faible .. 5 Extrême
+#                         pollen= today's worst pollen: 0 Aucun .. 4 Très élevé, and which
+#   /run/clock/vigilance  level= 1 verte, 2 jaune, 3 orange, 4 rouge; color=; text= the
+#                         dangers ("Vent violent, orages")
+# A file is only replaced by a good answer; the clock face ignores one older than 3 hours.
+# And, while the night screen shows the sky (stars=1 in /var/lib/clock/face, from Réglages), the
+# space station's orbit, twice a day, from CelesTrak (free, no account; nothing is sent but the
+# station's number): two lines of elements in /var/lib/clock/iss.tle, good for ten days.
+#
+#   air-poll                         run (from inittab): every 20 minutes, every 2 while
+#                                    there's no answer
+#   air-poll --air FILE              print what an air quality reply becomes
+#   air-poll --vigilance FILE ZONE   print what a MeteoAlarm reply becomes (NOW=seconds
+#                                    since 1970 for another time than now)
+#   air-poll --orbit FILE            print the station's lines in a CelesTrak reply
+#   air-poll --orbit-due             does the orbit need fetching now? (the exit status)
+#   air-poll --url                   print the request URLs
+CONF=${WEATHER_CONF:-/etc/clock/weather.conf}
+OUT=${AIR_OUT:-/run/clock}
+INTERVAL=1200
+RETRY=120
+VIGILANCE_URL=https://feeds.meteoalarm.org/api/v1/warnings/feeds-france
+ORBIT_URL='https://celestrak.org/NORAD/elements/gp.php?CATNR=25544&FORMAT=TLE'
+KEPT=${CLOCK_VAR:-/var/lib/clock}
+
+conf() {
+	LATITUDE=48.8566 LONGITUDE=2.3522 VIGILANCE=
+	[ -r "$CONF" ] && . "$CONF"
+}
+
+air_url() {
+	echo "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=$LATITUDE&longitude=$LONGITUDE&current=european_aqi&hourly=uv_index,alder_pollen,birch_pollen,grass_pollen,mugwort_pollen,olive_pollen,ragweed_pollen&timezone=auto&forecast_days=1"
+}
+
+# Levels: the European air quality index's bands (as ATMO names them in France); the WHO's
+# UV bands; for pollens, grains per m³ in the bands allergy services use for each kind.
+air() {
+	jq -r '
+	def worst($xs): [$xs[]? | select(. != null)] | max // 0;
+	if (.current.european_aqi | type) != "number" then error("no air quality") else . end
+	| . as $r
+	| .current.european_aqi as $a
+	| ([[20, "Bon"], [40, "Moyen"], [60, "Dégradé"], [80, "Mauvais"], [100, "Très mauvais"]]
+	   | map(select($a <= .[0])) | first // [999, "Extrême"]) as $band
+	| ([20, 40, 60, 80, 100, 999] | map(select($a > .)) | length + 1) as $al
+	| "air=\($al)|\($band[1])|Indice \($a | round)",
+	  (worst(.hourly.uv_index) | round) as $u
+	| ([2, 5, 7, 10, 999] | map(select($u > .)) | length + 1) as $ul
+	| "uv=\($ul)|\(["Faible", "Modéré", "Élevé", "Très élevé", "Extrême"][$ul - 1])|Max \($u)",
+	  ([["alder", "Aulne", 10, 100, 1000], ["birch", "Bouleau", 10, 100, 1000],
+	    ["olive", "Olivier", 10, 100, 1000], ["grass", "Graminées", 5, 50, 200],
+	    ["mugwort", "Armoise", 10, 50, 500], ["ragweed", "Ambroisie", 5, 20, 100]]
+	   | map(. as [$k, $name, $lo, $mid, $hi]
+		 | worst($r.hourly["\($k)_pollen"]) as $g
+		 | {name: $name, g: $g,
+		    level: (if $g < 1 then 0 elif $g <= $lo then 1 elif $g <= $mid then 2
+			    elif $g <= $hi then 3 else 4 end)})
+	   | max_by([.level, .g])) as $p
+	| "pollen=\($p.level)|\(["Aucun", "Faible", "Modéré", "Élevé", "Très élevé"][$p.level])|\(if $p.level == 0 then "Pas de pollen" else $p.name end)"
+	' "$1"
+}
+
+# The warnings in force for ZONE now: Météo-France's French texts, level 2 (yellow) and up;
+# "Vigilance orange vent-violent" -> "Vent violent". Times are like 2026-12-10T06:00:00+01:00.
+vigilance() {
+	jq -r --arg zone "$2" --argjson now "${NOW:-$(date +%s)}" '
+	def t: (.[0:19] + "Z" | fromdateiso8601)
+		- ((if .[19:20] == "-" then -1 else 1 end)
+		   * ((.[20:22] | tonumber) * 3600 + (.[23:25] | tonumber) * 60));
+	def name: {"vent-violent": "Vent violent", "pluie-inondation": "Pluie-inondation",
+		   "inondation": "Crues", "orages": "Orages", "neige-verglas": "Neige-verglas",
+		   "canicule": "Canicule", "grand-froid": "Grand froid", "avalanches": "Avalanches",
+		   "vagues-submersion": "Vagues-submersion"}[.] // (.[0:1] | ascii_upcase) + .[1:];
+	if (.warnings | type) != "array" then error("no warnings list") else . end
+	| [.warnings[].alert.info[]?
+	   | select(.language == "fr-FR")
+	   | select(any(.area[]?; .areaDesc == $zone))
+	   | select((.onset // .effective | t) <= $now and $now < (.expires | t))
+	   | {level: ([.parameter[]? | select(.valueName == "awareness_level") | .value
+		      | split(";")[0] | tonumber] | first // 1),
+	      what: (.event | split(" ") | last | name)}
+	   | select(.level >= 2)] as $w
+	| ([$w[].level] | max // 1) as $l
+	| "level=\($l)",
+	  "color=\(["Verte", "Jaune", "Orange", "Rouge"][$l - 1])",
+	  "text=\([$w[] | select(.level == $l) | .what] | unique | join(", ")
+		| if . == "" then "Pas de danger" else . end)"
+	' "$1"
+}
+
+# The space station's two lines, whole, from CelesTrak's reply (its name comes first)
+orbit() {
+	awk '{ sub(/\r$/, "") }
+	     /^1 25544/ && length($0) == 69 { a = $0 }
+	     /^2 25544/ && length($0) == 69 { b = $0 }
+	     END { if (a == "" || b == "") exit 1; print a; print b }' "$1"
+}
+
+# The sky is on, the orbit is more than 12 hours old, and wasn't asked for in the last 30 minutes
+# (CelesTrak turns away who asks too often)
+orbit_due() {
+	grep -qx stars=1 "$KEPT/face" 2>/dev/null &&
+		[ -z "$(find "$KEPT/iss.tle" -mmin -720 2>/dev/null)" ] &&
+		[ -z "$(find "$OUT/orbit-asked" -mmin -30 2>/dev/null)" ]
+}
+
+conf
+case "${1:-}" in
+--air) air "$2"; exit ;;
+--vigilance) vigilance "$2" "$3"; exit ;;
+--orbit) orbit "$2"; exit ;;
+--orbit-due) orbit_due; exit ;;
+--url) air_url; [ -z "$VIGILANCE" ] || echo "$VIGILANCE_URL"; exit ;;
+'') ;;
+*) echo "usage: air-poll [--air FILE | --vigilance FILE ZONE | --orbit FILE | --orbit-due | --url]" >&2; exit 2 ;;
+esac
+
+# write $2 to $1 whole, from a reply ($3) and a converter ($4 [args])
+put() {
+	dest=$1 tmp=$1.tmp
+	shift
+	"$@" > $tmp 2>/dev/null && [ -s $tmp ] && mv $tmp $dest && return 0
+	rm -f $tmp
+	return 1
+}
+
+get_orbit() {
+	orbit_due || return 0
+	touch $OUT/orbit-asked
+	wget -q -T 20 -O $OUT/orbit.new "$ORBIT_URL" &&
+		put $KEPT/iss.tle orbit $OUT/orbit.new
+	rm -f $OUT/orbit.new
+}
+
+mkdir -p $OUT
+while :; do
+	get_orbit
+	conf
+	wait=$INTERVAL
+	if wget -q -T 20 -O $OUT/air.json "$(air_url)"; then
+		put $OUT/air air $OUT/air.json || wait=$RETRY
+	else
+		wait=$RETRY
+	fi
+	rm -f $OUT/air.json
+	if [ -n "$VIGILANCE" ]; then
+		if wget -q -T 30 -O $OUT/vigilance.json "$VIGILANCE_URL"; then
+			put $OUT/vigilance vigilance $OUT/vigilance.json "$VIGILANCE" || wait=$RETRY
+		else
+			wait=$RETRY
+		fi
+		rm -f $OUT/vigilance.json
+	else
+		rm -f $OUT/vigilance
+	fi
+	# until the next time; the sky just switched on gets its orbit within a minute
+	while [ $wait -gt 0 ]; do
+		sleep 60
+		wait=$((wait - 60))
+		get_orbit
+	done
+done

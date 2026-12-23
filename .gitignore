@@ -1,0 +1,36 @@
+# Device-specific and private: never publish
+backup/
+dump/
+hwparam.json
+gpt.txt
+cube_unlock_credentials_v2.zip
+.env
+.state
+
+# Build outputs: boot images, rootfs, extracted vendor firmware, decompiled app code, logs
+build/
+
+# Third-party source trees and tools (fetched separately)
+opensource*/
+tools/mtkclient/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+.DS_Store
+# out-of-tree kernel module build products (kernel/debug)
+*.ko
+*.o
+*.mod.c
+.*.cmd
+.tmp_versions/
+Module.symvers
+modules.order
+
+# the build folder is a symlink to the build directory, outside the repo
+/build
+# compiled switch tools (sh bascule/build.sh makes them)
+bascule/bascule-smartclock
+bascule/Bascule-SmartClock.exe

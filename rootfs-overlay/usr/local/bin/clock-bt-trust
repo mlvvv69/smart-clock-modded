@@ -1,0 +1,42 @@
+#!/bin/sh
+# Keeps the clock's Bluetooth open to phones and trusts the ones that pair (every 10 s),
+# and publishes the state for the clock face's control centre.
+#
+# - Visible: BlueZ keeps "discoverable" off until something turns it on, and main.conf
+#   can't, so this does (and again if bluetoothd restarts). To hide the clock once your
+#   phones are paired: touch /var/lib/clock/bt-hidden (rm it to show it again).
+# - Trusted: for an untrusted device BlueZ asks the agent to authorize each profile
+#   connection, and bt-agent, with nobody at a keyboard, refuses. Pairing itself needs no PIN
+#   (bt-agent), so a device is trusted once someone has paired it; then it can reconnect
+#   after a reboot.
+# - /run/clock/status: "bt=" visible, on (powered, hidden), off (no controller yet) or
+#   connected:<name>; "wifi=" the address, or nothing.
+HIDDEN=/var/lib/clock/bt-hidden
+STATUS=/run/clock/status
+
+mkdir -p /run/clock
+while :; do
+	show=$(bluetoothctl show 2>/dev/null)
+	bt=off
+	if echo "$show" | grep -q "Powered: yes"; then
+		if [ -e $HIDDEN ]; then
+			echo "$show" | grep -q "Discoverable: yes" && bluetoothctl discoverable off >/dev/null 2>&1
+			bt=on
+		else
+			echo "$show" | grep -q "Pairable: yes" || bluetoothctl pairable on >/dev/null 2>&1
+			echo "$show" | grep -q "Discoverable: yes" || bluetoothctl discoverable on >/dev/null 2>&1
+			bt=visible
+		fi
+	elif [ -n "$show" ]; then
+		bluetoothctl power on >/dev/null 2>&1
+	fi
+	for d in $(bluetoothctl devices Paired 2>/dev/null | cut -d" " -f2); do
+		info=$(bluetoothctl info "$d" 2>/dev/null)
+		echo "$info" | grep -q "Trusted: yes" || bluetoothctl trust "$d" >/dev/null 2>&1
+		echo "$info" | grep -q "Connected: yes" &&
+			bt="connected:$(echo "$info" | sed -n 's/^[[:space:]]*Alias: //p' | head -1)"
+	done
+	wifi=$(ip -4 -o addr show wlan0 2>/dev/null | sed -n 's/.* inet \([0-9.]*\).*/\1/p' | head -1)
+	printf 'bt=%s\nwifi=%s\n' "$bt" "$wifi" > $STATUS.new && mv $STATUS.new $STATUS
+	sleep 10
+done

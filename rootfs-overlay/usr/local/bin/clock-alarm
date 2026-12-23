@@ -1,0 +1,927 @@
+#!/bin/sh
+# Alarms. They're set in Home Assistant helpers (homeassistant/smart_clock.yaml): alarm N
+# (1-3) is input_boolean.smart_clock_alarm_N (on/off), input_datetime..._N_time and
+# input_select..._N_days (Every day, Weekdays, Weekends, Once), plus the sound
+# (input_select.smart_clock_alarm_sound: Chime, Soft bells, Beeps or Music), the music
+# (input_text.smart_clock_alarm_media, input_select..._media_type) and the volume
+# (input_number.smart_clock_alarm_volume: no longer used, the alarms ring at the clock's own
+# volume). A copy is kept in /var/lib/clock/alarms, so alarms still ring when Home Assistant
+# or the network is down.
+#
+#   clock-alarm              run (from inittab): sync once a minute, ring when due
+#   clock-alarm snooze|stop  (the clock face's Répéter / Arrêter)
+#   clock-alarm busy         exit 0 while ringing (doing nothing), else 1: for keys.conf, so
+#                            the buttons can't snooze or stop it, only the screen can
+#   clock-alarm ring [N]     ring now, to try it out
+#   clock-alarm sound N SOUND
+#                            alarm N's own sound (SOUND below), kept on the clock (wakeN=)
+#   clock-alarm wake SOUND   the sound of alarms without their own (wake=)
+#                            SOUND: "all", every file in $WAKE in turn; NAME, NAME.wav alone;
+#                            "music", the music in Home Assistant's alarm media helper (a
+#                            Deezer playlist, say) through Music Assistant, shuffled and
+#                            repeated; "radio:ID", a station of $RADIOS (id|category|name|
+#                            stream), played with wget and mpg123. Music that isn't heard
+#                            on the clock within MUSIC_START_S (squeezelite holding the
+#                            speaker, not just Home Assistant saying "playing") or that stops
+#                            for MUSIC_QUIET_S, a radio that doesn't start in 15 s or keeps
+#                            dropping: the wake sounds instead (the alarm always rings). A radio alarm's stream
+#                            is started WARM_S before, silent (warm): many stations play an
+#                            ad to each new listener, and it's over by the time it rings.
+#                            A "radio" whose address is rss:FEED is a podcast (France Inter's
+#                            9 o'clock news): its latest episode, fetched JOURNAL_AHEAD_S
+#                            before into /run, decoded with faad (AAC), heard once; then the
+#                            wake sounds. Not fetched: the wake sounds
+#   clock-alarm dawn MIN     the clock face's dawn simulator: MIN minutes before, 0 for off
+#   clock-alarm preview SOUND|off
+#                            play a sound (the clock face's sound chooser): a radio until
+#                            off (PREVIEW_RADIO_S at most), a wake sound for 8 s
+#   clock-alarm warm N       start alarm N's radio now, silent, for its ring (the daemon
+#                            does it WARM_S before); a podcast: fetch its latest episode
+#   clock-alarm timer start SECONDS | pause | resume | add SECONDS | stop
+#                            the clock face's timer (Minuteur): when it's over, the chime
+#                            for TIMER_RING_S (an alarm ringing comes first); /run/clock/timer
+#                            for the face: state=running|paused|ringing, end=, left=
+#   clock-alarm nap MINUTES|off
+#                            the nap (Sieste): an alarm in MINUTES (1-999), rung as alarm 0
+#                            with the alarms' default sound (Répéter, Arrêter);
+#                            /run/clock/nap: when, in seconds since 1970
+#   clock-alarm set N on|off [HH:MM DAYS [SOUND]]
+#                            change alarm N (the clock face's editor). It takes effect at
+#                            once; Home Assistant's helpers follow, later if it's down (the
+#                            sound stays on the clock: Home Assistant has no helper for it).
+#
+# Ringing pauses anything already playing (it stays paused afterwards), then plays the
+# sound, starting 15 dB under the clock's volume (clock-volume: the control centre's slider;
+# never under VOLUME_MIN for an alarm) and fading up to it over RAMP_S: the wake sounds (WAKE, chosen with "wake"), looped until Arrêter, else a
+# built-in sound; or the music through Music Assistant (the Chime
+# if it doesn't start). Snooze is 9 minutes; ringing stops by itself after 30. The volume is put
+# back afterwards. Home Assistant gets smart_clock_alarm events (state: ringing, snoozed,
+# stopped). State for the clock face: /run/clock/alarm (state, alarm, snooze_until) and
+# /run/clock/alarm-next (the next alarm: "day HH:MM", or empty).
+R=${CLOCK_ALARM_ROOT:-}			# tests/test-alarm.sh: every path under it
+RUN=$R/run/clock
+BIN=$R/usr/local/bin
+CONF=$R/etc/clock/ha.conf
+RADIOS=$R/etc/clock/radios.conf
+CACHE=$R/var/lib/clock/alarms
+STATE=$RUN/alarm
+NEXT=$RUN/alarm-next
+MEDIA=$RUN/media			# bt-media's: what's playing
+RINGER=$RUN/alarm.ringer		# pid of the ringing process
+STARTED_MUSIC=$RUN/alarm.music	# exists while the alarm's own music plays
+PENDING=$R/var/lib/clock/alarms.pending	# alarms changed here, not yet in Home Assistant
+LOCK=$RUN/alarm.lock			# between sync and set
+SOUNDS=$R/usr/local/share/clock/sounds	# chime.wav, soft-bells.wav, beeps.wav
+WAKE=$R/usr/local/share/clock/wake	# the wake sounds: N-Name.wav, played in that order
+PREVIEW=$RUN/alarm.preview		# pid of the preview
+RADIO_UA=clock-alarm-radio		# wget's user agent: how silence finds the stream
+RADIO_START_S=15			# a radio silent that long: the wake sounds
+RADIO_RETRIES=3				# a radio dropping that many times running: the same
+PREVIEW_RADIO_S=180
+JOURNAL=$RUN/journal.m4a		# a podcast alarm's episode, fetched ahead
+JOURNAL_AHEAD_S=${CLOCK_ALARM_JOURNAL_AHEAD_S:-300}
+JOURNAL_FRESH_S=7200			# fetched longer ago: fetched again
+WARM_S=${CLOCK_ALARM_WARM_S:-60}	# a radio alarm's stream starts that long before (silent)
+WARM_MAX_S=${CLOCK_ALARM_WARM_MAX_S:-150}	# a warm stream nobody rang for: stopped then
+LOG=$R/var/log/clock-alarm.log		# what the alarms did (the dashboard's Journaux)
+N_ALARMS=3
+MUSIC_START_S=${CLOCK_ALARM_MUSIC_START_S:-25}	# the alarm's music heard by then, or the wake sounds
+MUSIC_QUIET_S=15			# the music silent that long while ringing: the wake sounds
+PROC=$R/proc
+TIMER=$RUN/timer			# the timer, for the clock face
+TIMER_PID=$RUN/timer.pid		# its sleeper, then its bell
+TIMER_RING_S=120
+NAP=$RUN/nap				# the nap's alarm, seconds since 1970
+SNOOZE_S=540
+RING_MAX_S=1800
+# Volumes are clock-volume's 0-100: 100 = 0 dB, 0.5 dB a step, so 50 is already -25 dB.
+RAMP_S=60	# from the start to the alarm's volume
+START_BELOW=30	# the ramp starts 15 dB under the alarm's volume, and climbs 0.5 dB at a time,
+VOLUME_DEFAULT=85
+VOLUME_MIN=50	# the alarm's volume is the clock's, but never under -25 dB: a volume turned
+		# right down in the evening must not give an alarm nobody hears
+
+[ -r "$CONF" ] && . "$CONF"
+mkdir -p $RUN ${CACHE%/*} ${LOG%/*}
+
+log() { printf '%s %s\n' "$(date '+%d/%m %H:%M:%S')" "$*" >> $LOG; }
+
+# file modified within the last $2 seconds
+fresh() { [ -e "$1" ] && [ $(($(date +%s) - $(stat -c %Y "$1"))) -le $2 ]; }
+
+ha() {	# path [json]: GET, or POST with json
+	[ -n "${HA_URL:-}" ] && [ -n "${HA_TOKEN:-}" ] || return 1
+	if [ -n "${2:-}" ]; then
+		wget -q -T 5 -O - --header "Authorization: Bearer $HA_TOKEN" \
+			--header "Content-Type: application/json" --post-data "$2" "$HA_URL$1"
+	else
+		wget -q -T 5 -O - --header "Authorization: Bearer $HA_TOKEN" "$HA_URL$1"
+	fi
+}
+
+ha_event() {	# state alarm
+	ha /api/events/smart_clock_alarm "{\"state\":\"$1\",\"alarm\":${2:-0}}" >/dev/null 2>&1 &
+}
+
+player_volume() {	# 0-100, through Home Assistant (so Music Assistant's slider follows)
+	ha /api/services/media_player/volume_set \
+		"{\"entity_id\":\"$HA_PLAYER\",\"volume_level\":$(($1 / 100)).$(printf %02d $(($1 % 100)))}" \
+		>/dev/null 2>&1
+}
+
+get_state() { sed -n "s/^$1=//p" $STATE 2>/dev/null; }
+
+set_state() {	# state alarm [snooze_until]
+	printf 'state=%s\nalarm=%s\nsnooze_until=%s\n' "$1" "$2" "${3:-}" > $STATE.tmp &&
+		mv $STATE.tmp $STATE
+}
+
+cfg() { sed -n "s/^$1=//p" $CACHE 2>/dev/null; }
+
+# ---- sync: Home Assistant helpers -> the cache ------------------------------------------
+sync() {
+	push_pending || return 1	# don't overwrite changes Home Assistant hasn't got yet
+	json=$(ha /api/states) || return 1
+	printf '%s' "$json" | jq -r --argjson n $N_ALARMS '
+		(map({key: .entity_id, value: .state}) | from_entries) as $s
+		| (range(1; $n + 1) as $i
+		   | "alarm\($i)=\($s["input_boolean.smart_clock_alarm_\($i)"] // "off") \($s["input_datetime.smart_clock_alarm_\($i)_time"] // "00:00:00" | .[0:5]) \($s["input_select.smart_clock_alarm_\($i)_days"] // "Every day" | gsub(" "; "_"))"),
+		  "sound=\($s["input_select.smart_clock_alarm_sound"] // "Chime")",
+		  "media=\($s["input_text.smart_clock_alarm_media"] // "" | if . == "unknown" then "" else . end)",
+		  "media_type=\($s["input_select.smart_clock_alarm_media_type"] // "playlist")",
+		  "volume=\($s["input_number.smart_clock_alarm_volume"] // "85" | tonumber? // 85 | floor)"
+	' > $CACHE.tmp 2>/dev/null && [ -s $CACHE.tmp ] || return 1
+	grep -E '^(dawn|wake[0-9]*)=' $CACHE >> $CACHE.tmp 2>/dev/null	# the clock's own settings
+	mv $CACHE.tmp $CACHE
+}
+
+setting() {	# key value: one line of the cache (the value as it is: no sed, so & and | are fine)
+	{ grep -v "^$1=" $CACHE 2>/dev/null; printf '%s=%s\n' "$1" "$2"; } > $CACHE.set &&
+		mv $CACHE.set $CACHE
+}
+
+# The wake sounds to play, one path a line: the one chosen ($1, a SOUND), else every one in
+# WAKE (also for music and radios: their fallback)
+wake_list() {
+	w=${1:-}
+	case "$w" in ''|all|music|radio:*|*/*) w= ;; esac
+	if [ -n "$w" ] && [ -r "$WAKE/$w.wav" ]; then
+		echo "$WAKE/$w.wav"
+	else
+		ls "$WAKE"/*.wav 2>/dev/null | sort
+	fi
+}
+
+# A radio's stream, from its id (nothing if there's no such radio)
+radio_url() {
+	case "$1" in ''|*[!A-Za-z0-9]*) return 1 ;; esac
+	awk -F'|' -v id="$1" '$1 == id && NF >= 4 { print $4; exit }' "$RADIOS" 2>/dev/null
+}
+
+# Is SOUND one the clock can play?
+sound_ok() {
+	case "$1" in
+	all|music) return 0 ;;
+	radio:*) [ -n "$(radio_url "${1#radio:}")" ] ;;
+	''|*/*|.*) return 1 ;;
+	*) [ -r "$WAKE/$1.wav" ] ;;
+	esac
+}
+
+# alarm N's sound: its own, else the one for all alarms, else every wake sound
+alarm_sound() {
+	s=
+	case "$1" in [1-9]) s=$(cfg wake$1) ;; esac
+	[ -n "$s" ] || s=$(cfg wake)
+	echo "${s:-all}"
+}
+
+# ---- set: the clock face -> the cache, then Home Assistant ---------------------------------
+push() {	# alarm: send its cached settings to Home Assistant
+	set -- $1 $(cfg alarm$1)
+	[ $# -eq 4 ] || return 1
+	ha /api/services/input_boolean/turn_$2 \
+		"{\"entity_id\":\"input_boolean.smart_clock_alarm_$1\"}" >/dev/null 2>&1 &&
+	ha /api/services/input_datetime/set_datetime \
+		"{\"entity_id\":\"input_datetime.smart_clock_alarm_$1_time\",\"time\":\"$3:00\"}" \
+		>/dev/null 2>&1 &&
+	ha /api/services/input_select/select_option \
+		"{\"entity_id\":\"input_select.smart_clock_alarm_$1_days\",\"option\":\"$(echo $4 | tr _ ' ')\"}" \
+		>/dev/null 2>&1
+}
+
+push_pending() {
+	[ -s $PENDING ] || return 0
+	for i in $(sort -u $PENDING); do
+		push $i || return 1
+		sed -i "/^$i\$/d" $PENDING
+	done
+}
+
+set_alarm() {	# alarm on|off [HH:MM days [sound]]
+	n=$1 onoff=$2 hm=${3:-} days=$(echo "${4:-}" | tr ' ' _) snd=${5:-}
+	case "$n" in [1-9]) [ $n -le $N_ALARMS ] ;; *) false ;; esac || return 2
+	case "$onoff" in on|off) ;; *) return 2 ;; esac
+	[ -z "$snd" ] || sound_ok "$snd" || return 2
+	set -- $(cfg alarm$n)
+	[ -n "$hm" ] || hm=${2:-07:00}
+	[ -n "$days" ] || days=${3:-Every_day}
+	echo "$hm" | grep -qx '[0-2][0-9]:[0-5][0-9]' || return 2
+	case "$days" in Every_day|Weekdays|Weekends|Once) ;; *) return 2 ;; esac
+	if grep -q "^alarm$n=" $CACHE 2>/dev/null; then
+		sed -i "s/^alarm$n=.*/alarm$n=$onoff $hm $days/" $CACHE
+	else
+		echo "alarm$n=$onoff $hm $days" >> $CACHE
+	fi
+	[ -z "$snd" ] || setting wake$n "$snd"
+	echo $n >> $PENDING
+	write_next
+	push_pending
+	return 0
+}
+
+locked() { ( flock 9; "$@" ) 9>$LOCK; }
+
+# Does alarm "on HH:MM days" ring on weekday $2 (1 = Monday) at time $3 (HH:MM)?
+due() {	# "on HH:MM days" weekday HH:MM
+	set -- $1 "$2" "$3"
+	[ "$1" = on ] && [ "$2" = "$5" ] || return 1
+	case "$3" in
+	Weekdays) [ $4 -le 5 ] ;;
+	Weekends) [ $4 -ge 6 ] ;;
+	*) true ;;	# Every_day, Once
+	esac
+}
+
+# When alarm N rings next (seconds since 1970), or nothing when it's off
+next_time() {
+	now_s=$(date +%s)
+	set -- $(cfg alarm$1)
+	[ "$1" = on ] || return 0
+	for d in 0 1 2 3 4 5 6 7; do
+		day=$(date -d "@$((now_s + d * 86400))" +%Y-%m-%d)
+		t=$(date -d "$day $2" +%s 2>/dev/null) || continue
+		[ $t -gt $now_s ] || continue
+		wd=$(date -d "@$t" +%u)
+		due "$1 $2 $3" $wd $2 || continue
+		echo $t
+		return 0
+	done
+}
+
+# The next alarm, as "Tue 07:00" (or nothing), for the clock face
+write_next() {
+	best=
+	for i in $(seq 1 $N_ALARMS); do
+		t=$(next_time $i)
+		[ -n "$t" ] || continue
+		[ -z "$best" ] || [ $t -lt $best ] && best=$t
+	done
+	if [ -n "$best" ]; then date -d "@$best" '+%a %H:%M'; else echo; fi > $NEXT.tmp
+	cmp -s $NEXT.tmp $NEXT && rm -f $NEXT.tmp || mv $NEXT.tmp $NEXT
+}
+
+# ---- ringing ------------------------------------------------------------------------------
+ring() {	# alarm
+	alarm=$1
+	[ -r $CACHE ] || sync
+	sound=$(cfg sound)
+	media=$(cfg media)
+	choice=$(alarm_sound $alarm)		# chosen on the clock
+	url=
+	feed=
+	case "$choice" in
+	music) sound=Music ;;
+	radio:*) sound=Chime; url=$(radio_url "${choice#radio:}") ;;
+	all) ;;					# Home Assistant's sound may still be Music
+	*) sound=Chime ;;
+	esac
+	case "$url" in rss:*) feed=${url#rss:}; url= ;; esac	# a podcast
+	[ "$sound" = Music ] || media=		# a built-in sound: no music
+	log "réveil $alarm : sonne ($choice)"
+	case "$sound" in
+	"Soft bells") wav=$SOUNDS/soft-bells.wav ;;
+	Beeps) wav=$SOUNDS/beeps.wav ;;
+	*) wav=$SOUNDS/chime.wav ;;		# Chime, and Music's fallback
+	esac
+	# the clock's own volume (the control centre's, clock-volume), never under VOLUME_MIN
+	target=$($BIN/clock-volume get 2>/dev/null)
+	case "$target" in ''|*[!0-9]*) target=$VOLUME_DEFAULT ;; esac
+	[ $target -lt $VOLUME_MIN ] && target=$VOLUME_MIN
+	[ $target -gt 100 ] && target=100
+	start=$((target - START_BELOW))
+	# one volume step (0.5 dB, the amp's smallest) every $tick seconds: a smooth rise
+	tick=$(LC_ALL=C awk -v n=$((target - start)) -v t=$RAMP_S 'BEGIN { printf "%.2f", (n > 0 ? t / n : t) }')
+	$BIN/clock-volume get > $RUN/alarm.volume	# restored afterwards
+	set_state ringing $alarm
+	ha_event ringing $alarm
+	# Pause (not stop) whatever is playing: stopping would end a Spotify Connect session
+	if [ -n "${HA_PLAYER:-}" ] && grep -qx 'state=playing' $MEDIA 2>/dev/null; then
+		ha /api/services/media_player/media_pause "{\"entity_id\":\"$HA_PLAYER\"}" \
+			>/dev/null 2>&1
+	fi
+	# A phone playing through the clock over Bluetooth (bt-media writes source=): pause it
+	if grep -qx 'state=playing' $MEDIA 2>/dev/null &&
+	   grep -q '^source=' $MEDIA; then
+		$BIN/bt-media pause >/dev/null 2>&1
+	fi
+	(
+		trap 'exit 0' TERM
+		played=0
+		if [ -n "$media" ] && [ -n "${HA_PLAYER:-}" ]; then
+			player_volume $start
+			$BIN/clock-volume player $start >/dev/null 2>&1
+			# shuffled, so each morning starts on a different track of the playlist
+			ha /api/services/media_player/shuffle_set \
+				"{\"entity_id\":\"$HA_PLAYER\",\"shuffle\":true}" >/dev/null 2>&1
+			ha /api/services/music_assistant/play_media \
+				"$(jq -nc --arg e "$HA_PLAYER" --arg m "$media" --arg t "$(cfg media_type)" \
+					'{entity_id: $e, media_id: $m, media_type: $t, enqueue: "replace"}')" \
+				>/dev/null 2>&1
+			# heard: Home Assistant says it plays, and the clock's own player has the speaker
+			i=0
+			while [ $i -lt $MUSIC_START_S ]; do
+				sleep 1
+				i=$((i + 1))
+				music_heard || continue
+				ha "/api/states/$HA_PLAYER" 2>/dev/null | grep -q '"state":"playing"' &&
+					{ played=1; touch $STARTED_MUSIC; break; }
+			done
+			if [ $played = 1 ]; then
+				log "réveil $alarm : la musique joue"
+				# the playlist over and over, until Arrêter
+				ha /api/services/media_player/repeat_set \
+					"{\"entity_id\":\"$HA_PLAYER\",\"repeat\":\"all\"}" >/dev/null 2>&1
+			else
+				log "réveil $alarm : la musique ne joue pas sur l'horloge, les sonneries prennent le relais"
+				music_stop
+			fi
+		elif [ "$sound" = Music ]; then
+			log "réveil $alarm : pas de musique choisie dans Home Assistant (ou pas de lecteur), les sonneries"
+		fi
+		if [ $played = 1 ]; then
+			# the volume up to the alarm's, on the player and on the amp itself (the alarm is
+			# heard even if the player's volume doesn't reach the clock)
+			(
+				v=$start
+				while [ $v -lt $target ]; do
+					sleep $tick
+					v=$((v + 1))
+					player_volume $v
+					$BIN/clock-volume player $v >/dev/null 2>&1
+				done
+			) &
+			mramp=$!
+			trap 'kill $mramp 2>/dev/null; exit 0' TERM
+			# heard until Arrêter; silent MUSIC_QUIET_S (a stream that failed, Deezer
+			# logged out, the server gone): the wake sounds
+			t0=$(date +%s)
+			quiet=0
+			while [ $quiet -lt $MUSIC_QUIET_S ]; do
+				sleep 5
+				if music_heard; then quiet=0; else quiet=$((quiet + 5)); fi
+			done
+			log "réveil $alarm : la musique s'est arrêtée après $(($(date +%s) - t0)) s, les sonneries prennent le relais"
+			kill $mramp 2>/dev/null
+			trap 'exit 0' TERM
+			music_stop
+		fi
+		sound_device
+		# the news: the latest episode (fetched ahead, else now), heard once
+		if [ -n "$feed" ]; then
+			if journal_ready "$feed" || journal_fetch "$feed"; then
+				start_ramp
+				echo radio > $RUN/alarm.playing
+				log "réveil $alarm : journal, $(cat $JOURNAL.title 2>/dev/null)"
+				t0=$(date +%s)
+				journal_play
+				log "réveil $alarm : journal écouté ($(($(date +%s) - t0)) s), les sonneries prennent le relais"
+			else
+				log "réveil $alarm : pas de journal (Internet ?), les sonneries prennent le relais"
+			fi
+		fi
+		# a radio started before (warm): heard from now on, past its ad
+		if [ -n "$url" ] && warm_ready "$url"; then
+			: > $RUN/alarm.go
+			start_ramp
+			echo radio > $RUN/alarm.playing
+			log "réveil $alarm : radio déjà connectée, on l'entend"
+			t0=$(date +%s)
+			while pgrep -f $RADIO_UA-warm >/dev/null; do sleep 1; done
+			log "réveil $alarm : la radio s'est arrêtée après $(($(date +%s) - t0)) s"
+		fi
+		warm_stop
+		# a radio: heard only once it plays (the ramp starts then); dropped, it starts
+		# again; dropping RADIO_RETRIES times running (each under a minute), the wake sounds
+		if [ -n "$url" ] && radio_ok "$url"; then
+			[ -n "${ramp:-}" ] || start_ramp
+			echo radio > $RUN/alarm.playing
+			fails=0
+			while [ $fails -lt $RADIO_RETRIES ]; do
+				t0=$(date +%s)
+				radio_stream "$url"
+				log "réveil $alarm : la radio s'est arrêtée après $(($(date +%s) - t0)) s"
+				if [ $(($(date +%s) - t0)) -ge 60 ]; then fails=0; else fails=$((fails + 1)); fi
+				sleep 1
+			done
+			log "réveil $alarm : la radio coupe trop souvent, les sonneries prennent le relais"
+		elif [ -n "$url" ]; then
+			log "réveil $alarm : la radio ne répond pas, les sonneries prennent le relais"
+		elif [ -z "$feed" ] && [ "${choice#radio:}" != "$choice" ]; then
+			log "réveil $alarm : radio inconnue ($choice), les sonneries prennent le relais"
+		fi
+		# the wake sounds (or a built-in one), looped; the volume fades up to the alarm's over RAMP_S
+		[ -n "${ramp:-}" ] || start_ramp
+		echo wake > $RUN/alarm.playing
+		list=$(wake_list "$choice")
+		while :; do
+			if [ -n "$list" ]; then
+				echo "$list" | while IFS= read -r f; do play "$f"; done
+			else
+				play "$wav"
+			fi
+		done
+	) </dev/null >/dev/null 2>&1 &
+	echo $! > $RINGER
+}
+
+# A sound, on $DEV: the tuned default device, or the bare speaker (sound_device)
+DEV=default
+play() {
+	aplay -q -D "$DEV" "$1"
+}
+
+# The volume, from $start up to $target (the alarm's) over RAMP_S, beside the sound (in the ringing subshell)
+start_ramp() {
+	(
+		v=$start
+		while :; do
+			$BIN/clock-volume player $v >/dev/null
+			[ $v -ge $target ] && break
+			sleep $tick
+			v=$((v + 1))
+		done
+	) &
+	ramp=$!
+	trap 'kill $ramp 2>/dev/null; exit 0' TERM
+}
+
+# A radio until its stream ends: wget fetches it, mpg123 decodes it to 48 kHz stereo, aplay
+# plays it on $DEV (as the wake sounds). [SECONDS]: only that long (the preview). What they
+# say goes to the log (aplay's "underrun", a stream refused...).
+radio_stream() {	# url [seconds]
+	wget -q -T 20 -U $RADIO_UA -O - "$1" 2>>$LOG |
+		mpg123 -q -s -e s16 -r 48000 --stereo - 2>>$LOG |
+		aplay -D "$DEV" -t raw -f S16_LE -r 48000 -c 2 ${2:+-d $2} 2>&1 >/dev/null |
+		grep -v '^Playing raw' >> $LOG
+}
+
+# ---- a podcast (rss:FEED in radios.conf): its latest episode ---------------------------------
+# The feed's first item (newest first), not Radio France's promotion at its end. Fetched
+# whole into $JOURNAL (tmpfs: 5 to 11 MB), as an MP4 file can't be decoded as it comes.
+journal_fetch() {	# feed
+	rm -f $JOURNAL.part $JOURNAL.xml
+	if ! wget -q -T 20 -U $RADIO_UA-feed -O $JOURNAL.xml "$1" 2>>$LOG; then
+		log "journal : flux injoignable ($1)"
+		rm -f $JOURNAL.xml
+		return 1
+	fi
+	u=$(awk '/<item>/ { item = 1 }
+		item && /<enclosure/ && !/promotion/ {
+			sub(/.*<enclosure[^>]*url="/, ""); sub(/".*/, ""); gsub(/&amp;/, "\\&"); print; exit }' \
+		$JOURNAL.xml)
+	title=$(awk '/<item>/ { item = 1 }
+		item && /<title>/ { sub(/.*<title>/, ""); sub(/<\/title>.*/, ""); print; exit }' $JOURNAL.xml)
+	rm -f $JOURNAL.xml
+	case "$u" in
+	https://*|http://*) ;;
+	*) log "journal : pas d'épisode dans le flux"; return 1 ;;
+	esac
+	if ! wget -q -T 20 -U $RADIO_UA-feed -O $JOURNAL.part "$u" 2>>$LOG ||
+	   [ "$(wc -c < $JOURNAL.part)" -lt 100000 ]; then
+		log "journal : téléchargement raté"
+		rm -f $JOURNAL.part
+		return 1
+	fi
+	mv $JOURNAL.part $JOURNAL
+	echo "$1" > $JOURNAL.feed
+	echo "$title" > $JOURNAL.title
+	log "journal téléchargé : $title"
+}
+
+# fetched from this feed, not long ago
+journal_ready() {	# feed
+	[ "$(cat $JOURNAL.feed 2>/dev/null)" = "$1" ] && fresh $JOURNAL $JOURNAL_FRESH_S
+}
+
+# faad decodes it (AAC; France Inter's: 48 kHz stereo) to raw samples (into a pipe, its WAV
+# header would say 0 bytes), at the rate and channels faad -i reads; [SECONDS]: only that long
+# (the preview)
+journal_play() {	# [seconds]
+	info=$(faad -i $JOURNAL 2>&1)
+	rate=$(echo "$info" | sed -n 's/^Samplerate:[[:space:]]*\([0-9]*\).*/\1/p' | head -1)
+	ch=$(echo "$info" | sed -n 's/^Total channels:[[:space:]]*\([0-9]*\).*/\1/p' | head -1)
+	case "$rate" in ''|*[!0-9]*) rate=48000 ;; esac
+	case "$ch" in 1) ;; *) ch=2 ;; esac		# more than 2: -d mixes them down
+	faad -q -w -f 2 -b 1 -d $JOURNAL 2>>$LOG |
+		aplay -q -D "$DEV" -t raw -f S16_LE -r $rate -c $ch ${1:+-d $1} 2>>$LOG
+}
+
+# ---- warm: a radio alarm's stream, started WARM_S before it rings, silent -------------------
+# The stream is read and thrown away (warm_gate) until the alarm rings ($RUN/alarm.go), then
+# goes on to mpg123 and aplay: the station's ad for new listeners, and its first seconds,
+# are over by then. Thrown away before mpg123, so the sound starts on a whole MP3 frame.
+warm_gate() {
+	t0=$(date +%s)
+	while [ ! -e $RUN/alarm.go ]; do
+		n=$(dd bs=4096 count=1 2>/dev/null | wc -c)
+		[ "$n" -gt 0 ] || return 0			# the stream ended
+		: > $RUN/alarm.warm.alive
+		[ $(($(date +%s) - t0)) -lt $WARM_MAX_S ] || return 0	# nobody rang
+	done
+	exec cat
+}
+
+warm_start() {	# url
+	rm -f $RUN/alarm.go $RUN/alarm.warm.alive
+	sound_device
+	(
+		wget -q -T 20 -U $RADIO_UA-warm -O - "$1" 2>>$LOG | warm_gate |
+			mpg123 -q -s -e s16 -r 48000 --stereo - 2>>$LOG |
+			aplay -D "$DEV" -t raw -f S16_LE -r 48000 -c 2 2>&1 >/dev/null |
+			grep -v '^Playing raw' >> $LOG
+	) </dev/null >/dev/null 2>&1 &
+	echo $! > $RUN/alarm.warm.pid
+	echo "$1" > $RUN/alarm.warm
+}
+
+# the warm stream is url's and flowing
+warm_ready() {
+	[ "$(cat $RUN/alarm.warm 2>/dev/null)" = "$1" ] && fresh $RUN/alarm.warm.alive 5 &&
+		pgrep -f $RADIO_UA-warm >/dev/null
+}
+
+warm_stop() {
+	pid=$(cat $RUN/alarm.warm.pid 2>/dev/null)
+	[ -z "$pid" ] || { pkill -P $pid 2>/dev/null; kill $pid 2>/dev/null; }
+	pkill -f $RADIO_UA-warm 2>/dev/null
+	rm -f $RUN/alarm.go $RUN/alarm.warm $RUN/alarm.warm.pid $RUN/alarm.warm.alive
+}
+
+# The daemon, every 5 s: alarm N (or the one snoozed) rings within WARM_S with a radio: warm
+warm_due() {	# state
+	[ "$1" = ringing ] && return 0
+	pgrep -f $RADIO_UA-warm >/dev/null && return 0
+	now_s=$(date +%s)
+	for i in $(seq 1 $N_ALARMS); do
+		if [ "$1" = snoozed ] && [ "$(get_state alarm)" = $i ]; then
+			t=$(get_state snooze_until)
+		else
+			t=$(next_time $i)
+		fi
+		[ -n "$t" ] && [ $((t - now_s)) -gt 0 ] || continue
+		left=$((t - now_s))
+		s=$(alarm_sound $i)
+		case "$s" in radio:*) ;; *) continue ;; esac
+		url=$(radio_url "${s#radio:}")
+		[ -n "$url" ] || continue
+		case "$url" in
+		rss:*)	# a podcast: its episode, fetched JOURNAL_AHEAD_S before
+			[ $left -le $JOURNAL_AHEAD_S ] || continue
+			journal_ready "${url#rss:}" && continue
+			pgrep -f $RADIO_UA-feed >/dev/null && continue
+			log "réveil $i : journal téléchargé d'avance"
+			( journal_fetch "${url#rss:}" ) </dev/null >/dev/null 2>&1 &
+			continue ;;
+		esac
+		[ $left -le $WARM_S ] || continue
+		warm_start "$url"
+		log "réveil $i : radio connectée d'avance, en silence ($s)"
+		return 0
+	done
+}
+
+# The clock's music player (squeezelite) is putting sound out: it holds the speaker (it lets
+# go of it 5 s after the music stops)
+music_heard() {
+	for p in $(pidof squeezelite 2>/dev/null); do
+		ls -l $PROC/$p/fd 2>/dev/null | grep -q '/dev/snd/pcm' && return 0
+	done
+	return 1
+}
+
+# the alarm's music, stopped (it failed: the wake sounds take over, alone)
+music_stop() {
+	ha /api/services/media_player/media_stop "{\"entity_id\":\"$HA_PLAYER\"}" >/dev/null 2>&1
+	rm -f $STARTED_MUSIC
+}
+
+# Does the radio play? 64 KB of sound decoded within RADIO_START_S (a page saying "not
+# found", no network, a station that moved: no; at once when the stream ends before). The
+# probe is stopped either way.
+radio_ok() {
+	f=$RUN/alarm.probe
+	rm -f $f
+	( wget -q -T 10 -U $RADIO_UA-probe -O - "$1" 2>/dev/null |
+		mpg123 -q -s -e s16 -r 48000 --stereo - 2>/dev/null | head -c 65536 > $f ) &
+	probe=$!
+	i=0
+	while [ $i -lt $RADIO_START_S ]; do
+		sleep 1
+		i=$((i + 1))
+		[ "$(wc -c < $f 2>/dev/null || echo 0)" -ge 65536 ] && break
+		kill -0 $probe 2>/dev/null || break	# over: all it had is in $f
+	done
+	pkill -f $RADIO_UA-probe 2>/dev/null
+	n=$(wc -c < $f 2>/dev/null)
+	rm -f $f
+	[ "${n:-0}" -ge 65536 ]
+}
+
+# If the tuned device can't open (no equaliser plugin, say), the bare speaker: the alarm is
+# heard whatever happens. Checked once, with a second of silence: an aplay that fails later
+# may just have been stopped.
+sound_device() {
+	aplay -q -d 1 -t raw -f S16_LE -r 48000 -c 2 /dev/zero 2>/dev/null || DEV=speaker
+}
+
+# Stop the sound (music or chime) and put the volume back
+silence() {
+	pid=$(cat $RINGER 2>/dev/null)
+	if [ -n "$pid" ]; then
+		kill $pid 2>/dev/null
+		pkill -P $pid 2>/dev/null	# aplay / sleep
+	fi
+	rm -f $RINGER $RUN/alarm.playing
+	warm_stop
+	pkill -f $RADIO_UA 2>/dev/null		# a radio: its wget, then the decoder
+	killall -q mpg123 2>/dev/null
+	killall -q faad 2>/dev/null
+	killall -q aplay 2>/dev/null
+	# only stop music the alarm started itself
+	if [ -e $STARTED_MUSIC ] && [ -n "${HA_PLAYER:-}" ]; then
+		ha /api/services/media_player/media_stop "{\"entity_id\":\"$HA_PLAYER\"}" \
+			>/dev/null 2>&1
+	fi
+	rm -f $STARTED_MUSIC
+	v=$(cat $RUN/alarm.volume 2>/dev/null)
+	case "$v" in ''|*[!0-9]*) ;; *) $BIN/clock-volume set $v >/dev/null ;; esac
+}
+
+# A sound, for the sound chooser (not while an alarm rings): a radio until off (or
+# PREVIEW_RADIO_S: past the ad some stations start with), 8 s of a wake sound; not the music
+preview() {	# SOUND | off
+	pid=$(cat $PREVIEW 2>/dev/null)
+	if [ -n "$pid" ]; then
+		pkill -P $pid 2>/dev/null
+		kill $pid 2>/dev/null
+	fi
+	rm -f $PREVIEW
+	[ "$1" = off ] || [ "$1" = music ] && return 0
+	[ "$(get_state state)" = ringing ] && return 0
+	case "$1" in
+	radio:*)
+		url=$(radio_url "${1#radio:}")
+		case "$url" in
+		'') return 0 ;;
+		rss:*)	# a podcast: its latest episode, once fetched
+			sound_device
+			( { journal_ready "${url#rss:}" || journal_fetch "${url#rss:}"; } &&
+				journal_play $PREVIEW_RADIO_S ) </dev/null >/dev/null 2>&1 &
+			;;
+		*) radio_stream "$url" $PREVIEW_RADIO_S </dev/null >/dev/null 2>&1 & ;;
+		esac
+		;;
+	*)
+		f="$WAKE/$1.wav"
+		case "$1" in */*) f= ;; esac
+		[ -r "$f" ] || f=$(ls "$WAKE"/*.wav 2>/dev/null | sort | head -1)
+		[ -r "$f" ] || f=$SOUNDS/chime.wav
+		aplay -q -d 8 "$f" </dev/null >/dev/null 2>&1 &
+		;;
+	esac
+	echo $! > $PREVIEW
+}
+
+# ---- the timer ------------------------------------------------------------------------------
+timer_get() { sed -n "s/^$1=//p" $TIMER 2>/dev/null; }
+
+timer_set() {	# state [end [left]]
+	printf 'state=%s\nend=%s\nleft=%s\n' "$1" "${2:-}" "${3:-}" > $TIMER.$$ && mv $TIMER.$$ $TIMER
+}
+
+timer_kill() {
+	pid=$(cat $TIMER_PID 2>/dev/null)
+	[ -z "$pid" ] || { pkill -P $pid 2>/dev/null; kill $pid 2>/dev/null; }
+	rm -f $TIMER_PID
+}
+
+# the volume back, the timer gone
+timer_done() {
+	v=$(cat $RUN/timer.volume 2>/dev/null)
+	rm -f $RUN/timer.volume $TIMER
+	case "$v" in ''|*[!0-9]*) ;; *) $BIN/clock-volume set $v >/dev/null 2>&1 ;; esac
+}
+
+# Over: the chime, at 60 at least, for TIMER_RING_S or until stopped (an alarm ringing is
+# heard instead, without the chime over it)
+timer_ring() {
+	timer_set ringing
+	log "minuteur : terminé"
+	v=$($BIN/clock-volume get 2>/dev/null)
+	case "$v" in
+	''|*[!0-9]*) ;;
+	*) if [ $v -lt 60 ]; then echo $v > $RUN/timer.volume; $BIN/clock-volume set 60 >/dev/null 2>&1; fi ;;
+	esac
+	sound_device
+	t0=$(date +%s)
+	while [ $(($(date +%s) - t0)) -lt $TIMER_RING_S ]; do
+		if [ "$(get_state state)" = ringing ]; then sleep 1; continue; fi
+		aplay -q -D "$DEV" $SOUNDS/chime.wav 2>/dev/null || sleep 1
+	done
+	rm -f $TIMER_PID
+	timer_done
+}
+
+timer_start() {	# seconds
+	timer_kill
+	timer_set running $(($(date +%s) + $1))
+	(
+		trap 'exit 0' TERM
+		sleep $1
+		timer_ring
+	) </dev/null >/dev/null 2>&1 &
+	echo $! > $TIMER_PID
+}
+
+timer_cmd() {	# start S | pause | resume | add S | stop
+	now_s=$(date +%s)
+	st=$(timer_get state)
+	case "$1" in
+	start)
+		timer_start $2
+		log "minuteur : $(($2 / 60)) min $(($2 % 60)) s" ;;
+	pause)
+		[ "$st" = running ] || return 0
+		left=$(($(timer_get end) - now_s))
+		[ $left -ge 1 ] || left=1
+		timer_kill
+		timer_set paused "" $left ;;
+	resume)
+		[ "$st" = paused ] || return 0
+		timer_start $(timer_get left) ;;
+	add)
+		case "$st" in
+		running) timer_start $(($(timer_get end) - now_s + $2)) ;;
+		paused) timer_set paused "" $(($(timer_get left) + $2)) ;;
+		*) timer_kill; timer_done; timer_start $2 ;;	# over (or none): again
+		esac ;;
+	stop)
+		timer_kill
+		timer_done ;;
+	esac
+}
+
+case "${1:-}" in
+timer)
+	case "${2:-}:${3:-}" in
+	start:[1-9]|start:[1-9][0-9]|start:[1-9][0-9][0-9]|start:[1-9][0-9][0-9][0-9]) ;;
+	add:[1-9]|add:[1-9][0-9]|add:[1-9][0-9][0-9]) ;;
+	pause:|resume:|stop:) ;;
+	*) echo "usage: clock-alarm timer start SECONDS | pause | resume | add SECONDS | stop" >&2
+	   exit 2 ;;
+	esac
+	[ "$2" != start ] || [ $3 -le 5999 ] || { echo "clock-alarm: 99 min 59 s at most" >&2; exit 2; }
+	timer_cmd $2 ${3:-}
+	exit 0 ;;
+nap)
+	case "${2:-}" in
+	off)	rm -f $NAP; log "sieste annulée" ;;
+	[1-9]|[1-9][0-9]|[1-9][0-9][0-9])
+		echo $(($(date +%s) + $2 * 60)) > $NAP.tmp && mv $NAP.tmp $NAP
+		log "sieste : $2 min" ;;
+	*)	echo "usage: clock-alarm nap MINUTES|off" >&2; exit 2 ;;
+	esac
+	exit 0 ;;
+busy|button)	# the buttons: swallowed while ringing
+	[ "$(get_state state)" = ringing ]
+	exit ;;
+wake)
+	sound_ok "${2:-}" || { echo "usage: clock-alarm wake all|NAME|music|radio:ID" >&2; exit 2; }
+	locked setting wake "$2"
+	exit 0 ;;
+warm)
+	case "${2:-}" in [1-9]) ;; *) echo "usage: clock-alarm warm N" >&2; exit 2 ;; esac
+	s=$(alarm_sound $2)
+	url=$(radio_url "${s#radio:}")
+	case "$s" in radio:*) [ -n "$url" ] ;; *) false ;; esac || exit 1
+	case "$url" in rss:*) journal_fetch "${url#rss:}"; exit ;; esac
+	warm_stop
+	warm_start "$url"
+	exit 0 ;;
+sound)
+	case "${2:-}" in [1-9]) [ $2 -le $N_ALARMS ] ;; *) false ;; esac && sound_ok "${3:-}" ||
+		{ echo "usage: clock-alarm sound N all|NAME|music|radio:ID" >&2; exit 2; }
+	locked setting wake$2 "$3"
+	exit 0 ;;
+dawn)
+	case "${2:-}" in [0-9]|[0-9][0-9]) ;; *) echo "usage: clock-alarm dawn MINUTES" >&2; exit 2 ;; esac
+	locked setting dawn "$2"
+	exit 0 ;;
+preview)
+	preview "${2:-all}"
+	exit 0 ;;
+snooze)
+	[ "$(get_state state)" = ringing ] || exit 1
+	alarm=$(get_state alarm)
+	silence
+	log "réveil $alarm : Répéter"
+	set_state snoozed $alarm $(( $(date +%s) + SNOOZE_S ))
+	ha_event snoozed $alarm
+	exit 0 ;;
+stop)
+	st=$(get_state state)
+	[ "$st" = ringing ] || [ "$st" = snoozed ] || exit 1
+	alarm=$(get_state alarm)
+	silence
+	log "réveil $alarm : Arrêter"
+	set_state idle 0
+	ha_event stopped $alarm
+	exit 0 ;;
+ring)
+	ring ${2:-0}
+	exit 0 ;;
+set)
+	shift
+	locked set_alarm "$@"
+	[ $? = 2 ] && { echo "usage: clock-alarm set N on|off [HH:MM DAYS [SOUND]]" >&2; exit 2; }
+	exit 0 ;;
+'') ;;
+*)	echo "usage: clock-alarm [snooze | stop | busy | ring [N] | timer ... | nap MINUTES|off | set N on|off [HH:MM DAYS [SOUND]] | sound N SOUND | wake SOUND | dawn MIN | preview SOUND|off]" >&2
+	exit 2 ;;
+esac
+
+# ---- the daemon ----------------------------------------------------------------------------
+[ -e $STATE ] || set_state idle 0
+last_sync=0
+last_fired=
+while :; do
+	now=$(date +%s)
+	if [ $((now - last_sync)) -ge 60 ]; then
+		locked sync && last_sync=$now
+		write_next
+		# the log: the last 300 lines
+		[ "$(wc -l < $LOG 2>/dev/null || echo 0)" -le 600 ] ||
+			{ tail -n 300 $LOG > $LOG.tmp && mv $LOG.tmp $LOG; }
+	fi
+	hm=$(date +%H:%M)
+	wd=$(date +%u)
+	st=$(get_state state)
+
+	# alarms due this minute (once per minute)
+	if [ "$hm" != "$last_fired" ]; then
+		for i in $(seq 1 $N_ALARMS); do
+			a=$(cfg alarm$i)
+			due "$a" $wd $hm || continue
+			last_fired=$hm
+			[ "$st" = ringing ] && break
+			[ "$st" = snoozed ] && silence
+			ring $i
+			st=ringing
+			case "$a" in *" Once")	# a one-off: switch it off
+				ha /api/services/input_boolean/turn_off \
+					"{\"entity_id\":\"input_boolean.smart_clock_alarm_$i\"}" >/dev/null 2>&1
+				sed -i "s/^alarm$i=on /alarm$i=off /" $CACHE
+				write_next ;;
+			esac
+			break
+		done
+	fi
+
+	warm_due "$st"
+
+	# the nap: alarm 0
+	n=$(cat $NAP 2>/dev/null)
+	case "$n" in ''|*[!0-9]*) ;; *)
+		if [ $now -ge $n ]; then
+			rm -f $NAP
+			if [ "$st" != ringing ]; then
+				[ "$st" = snoozed ] && silence
+				ring 0
+				st=ringing
+			fi
+		fi ;;
+	esac
+
+	# snooze over; ringing too long
+	if [ "$st" = snoozed ] && [ $now -ge "$(get_state snooze_until)" ]; then
+		ring $(get_state alarm)
+	elif [ "$st" = ringing ] &&
+	     [ $((now - $(stat -c %Y $STATE))) -ge $RING_MAX_S ]; then
+		alarm=$(get_state alarm)
+		silence
+		set_state idle 0
+		ha_event stopped $alarm
+	fi
+	sleep 5
+done
