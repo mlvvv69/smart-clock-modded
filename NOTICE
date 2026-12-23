@@ -1,0 +1,28 @@
+smart-clock-modded
+Copyright 2026 mlvvv69
+https://github.com/mlvvv69/smart-clock-modded
+
+This product includes work by mlvvv69, from the project linked above.
+Ce projet contient le travail de mlvvv69, tiré du projet ci-dessus.
+
+-------------------------------------------------------------------------------
+Work by others, not covered by this repository's LICENSE
+Travail d'autres auteurs, non couvert par la licence de ce dépôt
+
+- Base project / projet de base: kortregt, no license / sans licence
+  https://github.com/kortregt/lenovo-smart-clock-linux
+- Linux kernel patches (kernel/patches/): GPL-2.0, like Linux
+- at_auth_unlock.py: The Android Open Source Project, Apache 2.0
+- LVGL (lv_conf.h, and inside the built programs): MIT, https://lvgl.io
+- Inter fonts (userspace/clockface/fonts/): The Inter Project Authors,
+  SIL Open Font License, see OFL.txt there
+- Meteocons (userspace/clockface/meteocons/): Bas Milius, MIT, see LICENSE there
+- Home Assistant weather icons and Material Design Icons
+  (userspace/clockface/ha-icons/): Apache 2.0
+- Star catalogue (userspace/clockface/stars-data/): Olaf Frohn, d3-celestial,
+  BSD 3-clause, see LICENSE there
+- Sample data (tests/fixtures/): Open-Meteo, MeteoAlarm and CelesTrak, under
+  their own terms
+- Libraries inside the built programs (MAJ/): each under its own license
+
+More credits / autres crédits: README-original.md

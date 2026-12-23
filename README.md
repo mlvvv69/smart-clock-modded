@@ -22,7 +22,10 @@ sans Internet, et un tableau de bord sur le serveur de la maison pour tout régl
 > Bluetooth, Home Assistant) vient du projet de **kortregt**,
 > [kortregt/lenovo-smart-clock-linux](https://github.com/kortregt/lenovo-smart-clock-linux), avec
 > l'historique de ce travail ; son README d'origine est dans [README-original.md](README-original.md).
-> Son projet n'a pas de licence : ses fichiers restent à lui, et ce dépôt n'en donne aucune.
+> Son projet n'a pas de licence : ses fichiers restent à lui, et la licence de ce dépôt ne les
+> couvre pas.
+
+> **Tu reprends mon travail ? Tu dois me créditer.** Voir [Licence](#licence--me-créditer-est-obligatoire).
 
 ## Ce qui change par rapport au projet de base
 
@@ -227,6 +230,24 @@ et Linux).
 - Faire la **sauvegarde complète** d'abord : c'est le seul vrai retour en arrière.
 - Testé sur une seule horloge Gen 1 ; la Gen 2 n'est pas couverte.
 - Rien ici n'est soutenu par Lenovo ou Google.
+
+## Licence : me créditer est obligatoire
+
+Ce que j'ai ajouté au projet de base (cadran, tableau de bord, réveils, bascule, tests, guides,
+images…) est sous [licence Apache 2.0](LICENSE). Tu peux le reprendre et le modifier, mais si tu
+le partages, tu dois :
+
+- **me citer** : garder le fichier [NOTICE](NOTICE), avec mon pseudo et le lien de ce projet ;
+- joindre la licence ;
+- indiquer les fichiers que tu as changés.
+
+Par exemple, dans ton README :
+
+> Basé sur [smart-clock-modded](https://github.com/mlvvv69/smart-clock-modded) de mlvvv69.
+
+Cette licence ne couvre que mon travail. Pour les fichiers de **kortregt**, c'est à lui qu'il faut
+demander, et les éléments d'autres auteurs (polices, icônes, étoiles, noyau…) gardent leur propre
+licence : la liste est dans [NOTICE](NOTICE).
 
 ## Remerciements
 
