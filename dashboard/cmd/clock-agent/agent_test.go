@@ -230,6 +230,26 @@ func TestBootCheck(t *testing.T) {
 	}
 }
 
+// "clock-agent update install" ends as soon as rebootForCheck returns: the restart must have
+// been asked for by then (it was left to a goroutine, which went with the program, and the
+// clock stayed at "Redémarrage de l'horloge" for ever)
+func TestRebootAskedBeforeReturning(t *testing.T) {
+	dir := t.TempDir()
+	old := root
+	root = dir
+	defer func() { root = old }()
+	t.Setenv("TEST_SLOT", "_a")
+	t.Setenv("BOOTCHECK_SCALE", "0.05")
+	os.MkdirAll(dir+updateDir, 0755)
+	os.MkdirAll(dir+"/run/clock", 0755)
+	if err := rebootForCheck(state{Dashboard: "http://127.0.0.1:1"}, "2026.12.24-1000", "2026.12.23-1000", nil); err != nil {
+		t.Fatal(err)
+	}
+	if !fileExists("/run/clock/test-rebooted") {
+		t.Fatal("rebootForCheck returned before asking for the restart")
+	}
+}
+
 // the initramfs's boot_check(), run by sh on a fake root
 func TestInitramfsBootCheck(t *testing.T) {
 	src, err := os.ReadFile("../../../initramfs/init")

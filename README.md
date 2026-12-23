@@ -1,12 +1,14 @@
 <p align="center"><img src="docs/logo/logo-256.png" width="160" alt="Logo"></p>
 
-# 🧭 NOUVEAU : TOUTE L'HORLOGE RÉORGANISÉE
+# 📰 NOUVEAU : LE JOURNAL DE 9H TOUJOURS PRÊT, MÊME SI INTERNET COUPE
 
-# 6 onglets en bas de l'écran : ⏰ Réveils · 🕐 Horloge · 🌦️ Météo · 🎵 Musique · ⏱️ Minuteur · ⚙️ Réglages
+# 🔄 Toutes les horloges à jour d'un seul bouton
 
-# ✨ Des animations partout · 👆 De gros boutons, faits pour le petit écran
+# 🏷️ Chaque horloge a son propre nom, en Bluetooth et en musique
 
-![Les réglages, avec les six onglets](docs/images/cadran-reglages.png)
+# 🛠️ Corrigé : l'horloge redémarre toute seule après une mise à jour
+
+![Les réveils, chacun avec son son](docs/images/cadran-reveils.png)
 
 ---
 
@@ -38,7 +40,7 @@ sans Internet, et un tableau de bord sur le serveur de la maison pour tout régl
 | **Animations** | Les pages glissent et se posent, ce qu'on ouvre arrive par la droite, la bulle blanche des onglets s'étire d'un bouton à l'autre, le verre s'éclaire sous le doigt. Elles restent légères : si l'écran ne suivait plus, l'horloge les simplifie toute seule. |
 | **Réglages** | Sept grandes cases, qui disent chacune ce qui est choisi : cadran, fond d'écran, écran et son, météo, matin, nuit et appareil. 16 fonds d'écran dégradés, ou ta photo. Les choix sont gardés après une mise à jour. |
 | **Musique** | Le téléphone envoie sa musique en Bluetooth ; écran « en cours de lecture » teinté par la pochette. |
-| **Réveils** | Le premier onglet. Trois réveils, chacun avec son son : sonneries personnelles, Deezer, **le journal de 9h de France Inter** (le dernier, téléchargé 5 min avant) ou **une des 23 radios** (infos, rap, humour, chansons, hits, calme), volume qui monte jusqu'au volume de l'horloge (50 au minimum), sonneries en secours si la radio ne répond pas, **simulateur d'aube** (l'écran s'éclaire jusqu'à 30 min avant), Répéter / Arrêter à l'écran. |
+| **Réveils** | Le premier onglet. Trois réveils, chacun avec son son : sonneries personnelles, Deezer, **le journal de 9h de France Inter** (téléchargé dès sa sortie, vers 9h13, et gardé sur l'horloge jusqu'au suivant) ou **une des 23 radios** (infos, rap, humour, chansons, hits, calme), volume qui monte jusqu'au volume de l'horloge (50 au minimum), sonneries en secours si la radio ne répond pas, **simulateur d'aube** (l'écran s'éclaire jusqu'à 30 min avant), Répéter / Arrêter à l'écran. |
 | **Écran de nuit** | De 22 h à 7 h : fond noir, l'heure seule, rétroéclairage au plus bas (un peu plus avec une lampe). Un toucher remet l'écran normal 1 min 30 ; l'aube et la sonnerie passent avant. |
 | **Ciel étoilé** | À la place du noir, si on le choisit (Réglages › Nuit) : le vrai ciel au-dessus de l'horloge, comme par une fenêtre. Étoiles, constellations, planètes et Lune, calculées par l'horloge elle-même, avec leur nom ; et la **Station spatiale** quand elle passe, avec sa trace et l'heure de son prochain passage visible. On glisse le doigt pour regarder ailleurs, on touche pour fermer. |
 | **Météo** | Open-Meteo, gratuit et sans compte, prévisions sur 5 jours ; sous les prévisions, **vigilance Météo-France** du département (via MeteoAlarm), **qualité de l'air, UV et pollens** du jour, chacun avec sa couleur ; un triangle jaune, orange ou rouge à côté de la météo quand une vigilance est en cours. **« Pluie dans 20 min »** sur l'accueil quand la pluie ou la neige approche (au quart d'heure près), et un **ciel animé** derrière les prévisions : soleil, gouttes, neige, brouillard, orage, étoiles ; il réagit au doigt. |
@@ -204,7 +206,12 @@ Lenovo, que chacun tire de sa propre sauvegarde.
 
 Pas de câble : envoyer le paquet `smartclock-update-….tar.gz` du dossier [MAJ/](MAJ/) sur la page
 *Mises à jour* du tableau de bord, puis sur l'horloge Réglages › Appareil › *Rechercher* et
-*Installer*. Si elle ne redémarre pas bien, l'ancienne version revient toute seule.
+*Installer*. Avec plusieurs horloges : *Tout mettre à jour*, sur cette même page. Si elle ne
+redémarre pas bien, l'ancienne version revient toute seule.
+
+Depuis une version d'avant, l'horloge peut rester bloquée à 100 % sur « Redémarrage de
+l'horloge » : la débrancher 10 secondes et la rebrancher. Ça n'arrive qu'une fois, cette mise à
+jour corrige le problème.
 
 ### Revenir à Android
 

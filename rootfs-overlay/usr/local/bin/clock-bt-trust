@@ -5,20 +5,26 @@
 # - Visible: BlueZ keeps "discoverable" off until something turns it on, and main.conf
 #   can't, so this does (and again if bluetoothd restarts). To hide the clock once your
 #   phones are paired: touch /var/lib/clock/bt-hidden (rm it to show it again).
+# - Named: as its Music Assistant player (music-player --name: "Smart Clock" and the clock's
+#   name in the dashboard), so a phone tells the clocks of the house apart.
 # - Trusted: for an untrusted device BlueZ asks the agent to authorize each profile
 #   connection, and bt-agent, with nobody at a keyboard, refuses. Pairing itself needs no PIN
 #   (bt-agent), so a device is trusted once someone has paired it; then it can reconnect
 #   after a reboot.
 # - /run/clock/status: "bt=" visible, on (powered, hidden), off (no controller yet) or
 #   connected:<name>; "wifi=" the address, or nothing.
-HIDDEN=/var/lib/clock/bt-hidden
-STATUS=/run/clock/status
+R=${BT_TRUST_ROOT:-}	# tests/test-player.sh
+HIDDEN=$R/var/lib/clock/bt-hidden
+STATUS=$R/run/clock/status
 
-mkdir -p /run/clock
+mkdir -p $R/run/clock
 while :; do
 	show=$(bluetoothctl show 2>/dev/null)
 	bt=off
 	if echo "$show" | grep -q "Powered: yes"; then
+		name=$($R/usr/local/bin/music-player --name 2>/dev/null)
+		alias=$(echo "$show" | sed -n 's/^[[:space:]]*Alias: //p' | head -1)
+		[ -z "$name" ] || [ "$alias" = "$name" ] || bluetoothctl system-alias "$name" >/dev/null 2>&1
 		if [ -e $HIDDEN ]; then
 			echo "$show" | grep -q "Discoverable: yes" && bluetoothctl discoverable off >/dev/null 2>&1
 			bt=on

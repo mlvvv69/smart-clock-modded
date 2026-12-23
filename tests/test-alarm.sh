@@ -19,6 +19,7 @@ trap cleanup EXIT
 fail() { echo "FAIL: $*"; exit 1; }
 ok() { echo "ok: $*"; }
 
+newest=$(LC_ALL=C date -d '-9 hours' '+%d %b %Y')	# the episode out by now
 mkdir -p "$FAKE" "$T/etc/clock" "$T/var/lib/clock" "$T/run/clock" "$T/usr/local/bin" \
 	"$T/usr/local/share/clock/wake" "$T/usr/local/share/clock/sounds"
 for w in 1-Calme 2-Brutal; do : > "$T/usr/local/share/clock/wake/$w.wav"; done
@@ -30,6 +31,7 @@ drop|Rap|Radio qui coupe|http://radio.test/drop
 bad|Rap|Radio muette|http://radio.test/bad
 news|Sonneries|Journal|rss:http://radio.test/feed.xml
 nonews|Sonneries|Journal absent|rss:http://radio.test/nofeed.xml
+slownews|Sonneries|Journal lent|rss:http://radio.test/slow.xml
 EOF
 cat > "$T/feed.xml" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -40,6 +42,7 @@ cat > "$T/feed.xml" <<'EOF'
     <item>
       <title>Le journal de 09h00 du jeudi 17 décembre 2026</title>
       <enclosure url="http://radio.test/episode.m4a?a=1&amp;b=2" length="4432000" type="audio/x-m4a"/>
+      <pubDate>Thu, @NEWEST@ 09:00:00 +0100</pubDate>
     </item>
     <item>
       <title>Le journal de 09h00 du mercredi 16 décembre 2026</title>
@@ -52,6 +55,7 @@ cat > "$T/feed.xml" <<'EOF'
   </channel>
 </rss>
 EOF
+sed -i "s/@NEWEST@/$newest/" "$T/feed.xml"
 printf 'alarm1=on 07:00 Weekdays\nalarm2=off 09:30 Weekends\nalarm3=off 06:45 Once\nvolume=85\ndawn=30\nwake=all\n' \
 	> "$T/var/lib/clock/alarms"
 
@@ -65,6 +69,8 @@ for a; do [ "\$prev" = -O ] && out=\$a; prev=\$a; url=\$a; done
 [ "\$out" = - ] || exec > "\$out"
 case "\$url" in
 */feed.xml) cat "$T/feed.xml" ;;
+*/slow.xml) sed 's/episode.m4a/slow.m4a/' "$T/feed.xml" ;;
+*/slow.m4a*) head -c 150000 /dev/zero; sleep \$(cat "$T/slow"); head -c 50000 /dev/zero ;;
 */episode.m4a?a=1\&b=2) head -c 200000 /dev/zero ;;
 */good) while :; do head -c 65536 /dev/zero || exit 0; sleep 0.2; done ;;	# as wget: ends when nobody reads
 */drop) head -c 100000 /dev/zero ;;
@@ -128,7 +134,7 @@ gone() {	# no fake left running but the ones named
 # 0. Every function the script calls is defined (a call to a missing one only prints an error)
 for f in sound_device radio_ok radio_stream start_ramp warm_start warm_gate warm_ready warm_stop \
 	warm_due wake_list radio_url sound_ok alarm_sound next_time write_next silence preview log fresh \
-	music_heard music_stop journal_fetch journal_ready journal_play; do
+	music_heard music_stop journal_fetch journal_get journal_wait journal_due journal_info journal_day journal_have journal_ready journal_play; do
 	grep -q "^$f() {" "$CA" || fail "function $f missing"
 done
 ok "functions"
@@ -404,13 +410,13 @@ ok "Deezer: heard on the clock, or the wake sounds"
 
 # 18. The news (a podcast): its latest episode fetched (not the older one, not the promotion),
 #     heard once, then the wake sounds; no feed: the wake sounds at once
-J=$T/run/clock/journal.m4a
+J=$T/var/lib/clock/journal.m4a
 ca sound 1 radio:news
 : > "$T/log"; : > "$T/var/log/clock-alarm.log"
 ca warm 1 || fail "warm: no episode: $(alog)"
 [ "$(wc -c < $J)" = 200000 ] || fail "episode not fetched: $(cat "$T/log")"
 grep -q 'episode.m4a?a=1&b=2' "$T/log" || fail "wrong episode (or &amp; kept): $(cat "$T/log")"
-grep -q 'du jeudi 17' "$T/run/clock/journal.m4a.title" || fail "title"
+grep -q 'du jeudi 17' "$J.info" || fail "title"
 : > "$T/log"
 ca ring 1
 sleep 1
@@ -441,13 +447,101 @@ ca preview off
 sleep 0.5
 pgrep -f "$FAKE/faad" >/dev/null && fail "preview left running"
 #   the daemon fetches it ahead (here: any alarm within a day)
-rm -f "$J" "$J.feed"
+rm -f "$J" "$J.info" "$T/run/clock/journal.tried"
 ca set 1 on 07:00 Every_day radio:news
 : > "$T/var/log/clock-alarm.log"
 CLOCK_ALARM_ROOT=$T CLOCK_ALARM_JOURNAL_AHEAD_S=90000 PATH=$FAKE:$PATH timeout 8 sh "$CA" >/dev/null 2>&1 || true
 [ -s "$J" ] || fail "not fetched ahead: $(alog)"
-alog | grep -q "téléchargé d'avance" || fail "not logged: $(alog)"
+alog | grep -q "journal téléchargé" || fail "not logged: $(alog)"
 ok "the news: fetched ahead, heard once, then the wake sounds"
+
+# 18b. The news still being fetched when the alarm rings (a slow Wi-Fi): waited for, fetched
+#      once, played whole; too slow: the wake sounds, without a long silence
+ca sound 1 radio:slownews
+rm -f "$J" "$J.info"; echo 4 > "$T/slow"
+: > "$T/log"; : > "$T/var/log/clock-alarm.log"
+ca warm 1 & w=$!
+sleep 1
+ca ring 1
+wait_for 12 radio || fail "the news being fetched isn't played: $(alog)"
+[ "$(wc -c < $J)" = 200000 ] || fail "the episode is cut: $(wc -c < $J) bytes"
+[ "$(grep -c 'slow.m4a' "$T/log")" = 1 ] || fail "fetched twice at once: $(cat "$T/log")"
+wait $w || true
+ca stop
+gone || fail "still running"
+rm -f "$J" "$J.info"; echo 30 > "$T/slow"
+: > "$T/var/log/clock-alarm.log"
+CLOCK_ALARM_ROOT=$T CLOCK_ALARM_JOURNAL_WAIT_S=3 PATH=$FAKE:$PATH sh "$CA" ring 1
+wait_for 8 wake || fail "silent while the news is fetched: $(alog)"
+ca stop
+gone || fail "still running"
+ok "the news on a slow network"
+
+#      the daemon, no alarm due: a new episode is fetched as soon as it's out and takes the old
+#      one's place; the latest one here: nothing is asked; not out yet: asked, kept
+day() { timeout 4 env CLOCK_ALARM_ROOT=$T PATH=$FAKE:$PATH sh "$CA" >/dev/null 2>&1 || true; }
+sed -i 's/^\(alarm[123]\)=on/\1=off/' "$T/var/lib/clock/alarms"
+ca sound 1 radio:news
+echo "yesterday's" > "$J"
+printf 'feed=http://radio.test/feed.xml\nurl=http://radio.test/old.m4a\ndate=%s\ntitle=hier\n' \
+	"$(LC_ALL=C date -d '-33 hours' '+%d %b %Y')" > "$J.info"
+cp "$J.info" "$T/old.info"
+rm -f "$T/run/clock/journal.tried"
+: > "$T/log"
+day
+[ "$(wc -c < $J)" = 200000 ] || fail "the new episode isn't here: $(alog)"
+grep -qx "date=$newest" "$J.info" || fail "info: $(cat "$J.info")"
+[ "$(ls "$T/var/lib/clock" | grep -c '^journal')" = 2 ] || fail "left behind: $(ls "$T/var/lib/clock")"
+rm -f "$T/run/clock/journal.tried"; : > "$T/log"
+day
+grep -q 'radio.test' "$T/log" && fail "asked again with the latest episode here"
+#      not out yet (the feed still has yesterday's): kept, not fetched again, asked in 5 min
+cp "$T/feed.xml" "$T/feed.new"
+sed -i "s/$newest/$(LC_ALL=C date -d '-33 hours' '+%d %b %Y')/" "$T/feed.xml"
+sed "s|^url=.*|url=http://radio.test/episode.m4a?a=1\&b=2|" "$T/old.info" > "$J.info"
+echo "yesterday's" > "$J"
+rm -f "$T/run/clock/journal.tried"; : > "$T/log"
+timeout 9 env CLOCK_ALARM_ROOT=$T PATH=$FAKE:$PATH sh "$CA" >/dev/null 2>&1 || true
+[ "$(cat "$J")" = "yesterday's" ] || fail "yesterday's episode wasn't kept"
+[ "$(grep -c feed.xml "$T/log")" = 1 ] || fail "the feed asked too often: $(cat "$T/log")"
+#      no Internet at the alarm: yesterday's is heard; an older one isn't
+cp "$FAKE/wget" "$T/wget.was"; printf '#!/bin/sh\nexit 1\n' > "$FAKE/wget"
+ca ring 1
+wait_for 6 radio || fail "yesterday's news not heard without Internet: $(alog)"
+ca stop
+sed -i 's/^date=.*/date=01 Jan 2020/' "$J.info"
+ca ring 1
+wait_for 6 wake || fail "old news, or nothing: $(alog)"
+ca stop
+gone || fail "still running"
+cp "$T/wget.was" "$FAKE/wget"; mv "$T/feed.new" "$T/feed.xml"
+ok "the news: fetched when out, in place of the one before"
+
+# 18c. A sound being tried when an alarm rings: it stops
+ca sound 1 1-Calme
+ca preview radio:good
+sleep 1
+ca ring 1
+sleep 0.3
+pgrep -f "$FAKE/wget .*radio.test/good" >/dev/null && fail "the preview plays over the alarm"
+ca stop
+gone || fail "still running"
+ok "an alarm stops the sound being tried"
+
+# 18d. A one-off alarm rung while Home Assistant is down stays off: told later, before the sync
+printf 'HA_URL=http://ha.test:8123\nHA_TOKEN=test\n' > "$T/etc/clock/ha.conf"
+cp "$FAKE/wget" "$T/wget.was"
+printf '#!/bin/sh\nexit 1\n' > "$FAKE/wget"
+[ "$(date +%S | sed 's/^0//')" -le 50 ] || sleep 12
+sed -i "s/^alarm1=.*/alarm1=on $(date +%H:%M) Once/" "$T/var/lib/clock/alarms"
+rm -f "$T/var/lib/clock/alarms.pending"
+CLOCK_ALARM_ROOT=$T PATH=$FAKE:$PATH timeout 4 sh "$CA" >/dev/null 2>&1 || true
+ca stop
+cp "$T/wget.was" "$FAKE/wget"
+grep -q '^alarm1=off .* Once' "$T/var/lib/clock/alarms" || fail "the one-off alarm is still on"
+grep -qx 1 "$T/var/lib/clock/alarms.pending" || fail "Home Assistant would switch the one-off alarm on again"
+rm -f "$T/etc/clock/ha.conf" "$T/var/lib/clock/alarms.pending"
+ok "a one-off alarm stays off when Home Assistant was down"
 
 # 19. The alarm's volume: the clock's own (90 here), never under 50 (30 here: 50); the ramp
 #     starts 30 steps under it and stops there

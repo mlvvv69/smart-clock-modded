@@ -110,7 +110,7 @@ aarch64-linux-gnu-gcc -O2 -static -Wall -o rootfs/usr/local/bin/autobright \
 if [ -x "$BUILD/squeezelite" ]; then
 	install -m 755 "$BUILD/squeezelite" rootfs/usr/local/bin/squeezelite
 else
-	sed -i '/^# Music Assistant player/,/squeezelite -n/d' rootfs/etc/inittab
+	sed -i '/^# Music Assistant player/,/music-player$/d' rootfs/etc/inittab
 fi
 # The dashboard's agent (dashboard/build.sh), when built: pairing, remote control and updates
 # the clock asks for (dashboard/LISEZMOI.md). DASHBOARD_URL in $BUILD/dashboard.conf skips the

@@ -88,8 +88,15 @@ func (s state) key() []byte {
 }
 
 func saveState(s state) error {
+	old, _ := loadState()
 	b, _ := json.MarshalIndent(s, "", "  ")
-	return writeAtomic(p(stateFile), b, 0600)
+	if err := writeAtomic(p(stateFile), b, 0600); err != nil {
+		return err
+	}
+	if s.Name != old.Name {
+		restart("squeezelite") // the music player takes the clock's name (music-player)
+	}
+	return nil
 }
 
 func writeAtomic(path string, data []byte, mode os.FileMode) error {

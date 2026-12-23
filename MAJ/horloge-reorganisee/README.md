@@ -1,3 +1,9 @@
+# ⚠️ IL Y A PLUS RÉCENT : [LE JOURNAL DE 9H TOUJOURS PRÊT](../journal-toujours-pret/README.md)
+
+Prends plutôt celle-là : elle contient aussi tout ce qui est ici.
+
+---
+
 # 🧭 TOUTE L'HORLOGE RÉORGANISÉE
 
 # 6 onglets en bas de l'écran : ⏰ Réveils · 🕐 Horloge · 🌦️ Météo · 🎵 Musique · ⏱️ Minuteur · ⚙️ Réglages

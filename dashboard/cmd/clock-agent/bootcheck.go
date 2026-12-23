@@ -85,15 +85,23 @@ func rebootForCheck(s state, ver, previous string, changed []string) error {
 	return nil
 }
 
+// reboot restarts the clock, and returns only once that's asked for: "clock-agent update
+// install" ends right after, and would take a goroutine with it.
 func reboot() {
+	time.Sleep(scaled(2 * time.Second)) // the face and the dashboard show "Redémarrage"
 	if root != "" {
 		log.Printf("(test) reboot")
+		os.WriteFile(p("/run/clock/test-rebooted"), nil, 0644)
 		return
 	}
-	go func() {
-		time.Sleep(2 * time.Second)
-		exec.Command("reboot").Run()
-	}()
+	if out, err := exec.Command("reboot").CombinedOutput(); err != nil {
+		log.Printf("reboot: %v %s", err, out)
+	}
+	// init stops everything, this program too. Still here: restart without it.
+	time.Sleep(30 * time.Second)
+	log.Printf("reboot: still running after 30 s, forcing it")
+	exec.Command("sync").Run()
+	exec.Command("reboot", "-f").Run()
 }
 
 // bootCheckWatch (serve): report what the initramfs did, or confirm this boot

@@ -1,0 +1,33 @@
+#!/bin/sh
+# The Music Assistant player (squeezelite), started from inittab, under this clock's own name:
+# with several clocks in the house, each one shows apart in Music Assistant.
+#   Home Assistant set up with a player (HA_PLAYER in /etc/clock/ha.conf): "Smart Clock", the
+#   name that player was made with
+#   otherwise: "Smart Clock " and the clock's name in the dashboard, else the end of its
+#   serial number
+# Nothing in an update package decides it, so updates leave each clock its name. The agent
+# restarts squeezelite when the dashboard renames the clock.
+#   music-player [--name]    --name only prints the name
+R=${MUSIC_PLAYER_ROOT:-}	# tests/test-player.sh
+BASE="Smart Clock"
+
+player_name() {
+	HA_PLAYER=
+	[ -r $R/etc/clock/ha.conf ] && . $R/etc/clock/ha.conf
+	[ -n "$HA_PLAYER" ] && { echo "$BASE"; return; }
+	n=$(jq -r '.name // ""' $R/var/lib/clock/agent.json 2>/dev/null | tr -d '\000-\037' | cut -c1-60)
+	if [ -z "$n" ]; then
+		n=$($R/usr/local/bin/clock-agent serial 2>/dev/null)
+		n=${n##*-}
+	fi
+	case "$n" in
+	'') echo "$BASE" ;;
+	"$BASE"*) echo "$n" ;;
+	*) echo "$BASE $n" ;;
+	esac
+}
+
+name=$(player_name)
+[ "${1:-}" = --name ] && { echo "$name"; exit; }
+export VOLUME_HOOK="/usr/local/bin/clock-volume player"
+exec /usr/local/bin/squeezelite -n "$name" -o default -r 48000 -R -C 5

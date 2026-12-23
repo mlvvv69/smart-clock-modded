@@ -136,16 +136,21 @@ l'horloge ne redémarre pas. La vérification se fera au prochain démarrage sou
      port_map: "8780"
      scheme: http
      index: /
+     icon: http://192.168.1.10:8780/logo.png
      title:
        en_us: Smart Clock
    ```
+
+   L'icône est le logo du projet, servi par le tableau de bord lui-même
+   (`http://192.168.1.10:8780/logo.png`, sans mot de passe) : remplace l'adresse si ton
+   serveur en a une autre.
 
    Pas de `$` dans la commande : ZimaOS vide les variables, même écrites `$$`.
 
    `network_mode: host` est nécessaire : c'est ce qui laisse les horloges trouver le tableau de
    bord sur le réseau (UDP 8781).
 
-4. Ouvre **http://192.168.1.21:8780** (l'adresse du serveur) : la première fois, la page
+4. Ouvre **http://192.168.1.10:8780** (l'adresse du serveur) : la première fois, la page
    demande de choisir le mot de passe du tableau de bord.
 
 Pour mettre à jour le tableau de bord lui-même : remplace les deux fichiers dans
@@ -169,6 +174,12 @@ Pour mettre à jour le tableau de bord lui-même : remplace les deux fichiers da
 4. Page **Simulateur** : essaie-la.
 5. Sur l'horloge : Réglages → Appareil → **Rechercher** → **Installer** (ou depuis sa page sur le tableau de bord). Le cadran redémarre ; l'horloge garde la version d'avant pour revenir en
    arrière.
+
+   Avec plusieurs horloges, page **Mises à jour** : **Rechercher des mises à jour** demande à
+   toutes les horloges en ligne de regarder s'il y a une nouvelle version sur le tableau de
+   bord, et **Tout mettre à jour** l'installe sur toutes celles qui en ont une, en même temps.
+   La colonne *État* suit chaque horloge ; fermer la page n'arrête rien. Une horloge hors ligne
+   est laissée de côté.
 
 Un paquet ne contient que les fichiers du projet (`/usr/local`, `/etc/clock`, `/etc/inittab`,
 `/etc/asound.conf`, les polices) : jamais `ha.conf` (le jeton Home Assistant), ni le Wi-Fi, ni
@@ -215,7 +226,7 @@ Elle le cherche par une diffusion sur le réseau local. Si le serveur est sur un
 contenant
 
 ```
-DASHBOARD_URL=http://192.168.1.21:8780
+DASHBOARD_URL=http://192.168.1.10:8780
 ```
 
 puis reconstruis et réinstalle (`tools/mkrootfs.sh` le copie dans `/etc/clock/`).

@@ -591,7 +591,10 @@ async function wifiPanel(c) {
 // ---- updates -------------------------------------------------------------------------------------
 async function pageUpdates() {
   const [pkgs, clocks] = await Promise.all([api("GET", "/api/packages"), api("GET", "/api/clocks")]);
-  app.innerHTML = `<h1>Mises à jour</h1>
+  clearTimers();
+  app.innerHTML = `<div class="row between"><h1>Mises à jour</h1>
+      <div class="row"><button id="all-check">Rechercher des mises à jour</button><button class="primary" id="all-install" disabled>Tout mettre à jour</button></div></div>
+    <div class="panel list"><table><thead><tr><th>Horloge</th><th>Version installée</th><th class="hide-narrow">Disponible</th><th>État</th></tr></thead><tbody id="fleet"></tbody></table></div>
     <div class="panel"><h2>Nouvelle version</h2>
       <div class="row"><input type="file" id="pkg" accept=".gz,.tgz,application/gzip"><input id="notes" placeholder="Notes (facultatif)" style="flex:1;min-width:220px"><button class="primary" id="up">Envoyer</button></div>
       <p class="muted small">Fichier <span class="mono">smartclock-update-VERSION.tar.gz</span> produit par <span class="mono">tools/mkupdate.sh</span>. Les horloges l'installent à la demande ; elle s'essaie d'abord dans le <a href="#/simulator">simulateur</a>.</p></div>
@@ -600,9 +603,8 @@ async function pageUpdates() {
       <td>${esc(p.notes || "—")}</td>
       <td><select class="target"><option value="all" ${p.target === "all" ? "selected" : ""}>Toutes les horloges</option><option value="some" ${p.target === "some" ? "selected" : ""}>Certaines</option><option value="none" ${p.target === "none" ? "selected" : ""}>Aucune</option></select>
         <div class="serials" style="margin-top:6px;display:grid;gap:4px" ${p.target === "some" ? "" : "hidden"}>${clocks.map((c) => `<label class="check"><input type="checkbox" value="${esc(c.serial)}" ${(p.serials || []).includes(c.serial) ? "checked" : ""}> ${esc(c.name || c.serial)}</label>`).join("")}</div></td>
-      <td class="right"><button class="small danger del">Supprimer</button></td></tr>`).join("") || `<tr><td class="muted" colspan="4">Aucune version.</td></tr>`}</tbody></table></div>
-    <div class="panel list"><table><thead><tr><th>Horloge</th><th>Version installée</th><th>Disponible</th></tr></thead><tbody>${clocks.map((c) => `
-      <tr><td><a href="#/clock/${encodeURIComponent(c.serial)}/updates">${esc(c.name || c.serial)}</a></td><td class="mono">${esc(c.version || "?")}</td><td>${c.update ? `<span class="mono new">${esc(c.update)}</span>` : `<span class="muted">—</span>`}</td></tr>`).join("") || `<tr><td class="muted" colspan="3">Aucune horloge.</td></tr>`}</tbody></table></div>`;
+      <td class="right"><button class="small danger del">Supprimer</button></td></tr>`).join("") || `<tr><td class="muted" colspan="4">Aucune version.</td></tr>`}</tbody></table></div>`;
+  fleetUpdates(clocks);
   $("#up").onclick = async () => {
     const f = $("#pkg").files[0];
     if (!f) return toast("Choisis un fichier", true);
@@ -617,6 +619,102 @@ async function pageUpdates() {
     $$("input", box).forEach((i) => (i.onchange = save));
     $(".del", tr).onclick = () => confirm(`Supprimer la version ${v} ?`) && act(() => api("DELETE", `/api/packages/${encodeURIComponent(v)}`), "Supprimée").then(pageUpdates);
   });
+}
+
+// Every clock's update at once: what each has and is doing, "Rechercher" and "Tout mettre à
+// jour". Each clock downloads and installs by itself: closing the page stops nothing, and
+// opening it again shows where they are.
+function fleetUpdates(clocks) {
+  const LOST_MS = 5 * 60 * 1000; // a restart takes about a minute
+  const st = new Map(clocks.map((c) => [c.serial, { c, u: {}, online: null, job: null, since: 0, seen: 0, moved: false }]));
+  const all = () => [...st.values()];
+  const busy = (x) => !!x.job || BUSY.includes(x.u.state);
+  const ready = () => all().filter((x) => x.c.paired && x.c.update && x.online && !busy(x));
+  let watching = false;
+
+  const stateText = (x) => {
+    if (!x.c.paired) return `<span class="warn">Dissociée</span>`;
+    if (x.online === null) return `<span class="muted">…</span>`;
+    if (!x.online) return x.job === "install" ? "Redémarrage…" : `<span class="dot off"></span>Hors ligne`;
+    const n = x.u.state;
+    if (BUSY.includes(n)) return `${esc(UPDATE_STATE[n])}…${["downloading", "installing"].includes(n) && x.u.progress ? ` ${esc(x.u.progress)} %` : ""}`;
+    if (x.job) return x.job === "check" ? "Recherche en cours…" : "Démarrage de l'installation…";
+    if (n === "error") return `<span class="warn">Erreur : ${esc(x.u.message || "")}</span>`;
+    if (n === "rolledback") return `<span class="warn">${esc(UPDATE_STATE[n])}</span>`;
+    return x.c.update ? "Mise à jour disponible" : "À jour";
+  };
+  const draw = () => {
+    const box = $("#fleet");
+    if (!box) return;
+    box.innerHTML = all().map((x) => `<tr data-clock="${esc(x.c.serial)}"><td><a href="#/clock/${encodeURIComponent(x.c.serial)}/updates">${esc(x.c.name || x.c.serial)}</a></td>
+      <td class="mono">${esc(x.c.version || "?")}</td><td class="hide-narrow">${x.c.update ? `<span class="mono new">${esc(x.c.update)}</span>` : `<span class="muted">—</span>`}</td><td>${stateText(x)}</td></tr>`).join("") || `<tr><td class="muted" colspan="4">Aucune horloge.</td></tr>`;
+    const n = ready().length;
+    $("#all-install").disabled = !n;
+    $("#all-install").textContent = n ? `Tout mettre à jour (${n})` : "Tout mettre à jour";
+    $("#all-check").disabled = !all().some((x) => x.c.paired && !busy(x));
+  };
+  const look = async (x) => {
+    if (!x.c.paired) { x.online = false; return; }
+    try {
+      const s = await agent(x.c.serial, "GET", "/status");
+      x.online = true; x.seen = Date.now(); x.u = s.update || {};
+      if (s.version) x.c.version = s.version;
+    } catch { x.online = false; }
+    if (!x.job) return;
+    if (x.online && BUSY.includes(x.u.state)) x.moved = true;
+    // over: a final state, once it's this job's and not what the clock last said before it
+    const over = x.online && !BUSY.includes(x.u.state) && (x.moved || Date.now() - x.since > 6000);
+    if (over || (!x.online && Date.now() - Math.max(x.seen, x.since) > LOST_MS)) x.job = null;
+  };
+  const refresh = async () => { // the server's view: versions, and what's available
+    try { for (const c of await api("GET", "/api/clocks")) if (st.has(c.serial)) st.get(c.serial).c = c; } catch { }
+  };
+  // follow the clocks until none is busy, then say how it went
+  const watch = (done) => {
+    if (watching) return;
+    watching = true;
+    let running = false;
+    every(1500, async () => {
+      if (running) return;
+      running = true;
+      await Promise.all(all().filter(busy).map(look));
+      const over = !all().some(busy);
+      if (over) { clearTimers(); watching = false; await refresh(); }
+      running = false;
+      draw();
+      if (over && done && $("#fleet")) done();
+    });
+  };
+  const start = async (list, job, done) => {
+    for (const x of list) Object.assign(x, { job, since: Date.now(), moved: false });
+    draw();
+    await Promise.all(list.map((x) => agent(x.c.serial, "POST", "/update", { action: job })
+      .catch((e) => { x.job = null; x.u = { state: "error", message: e.message }; })));
+    draw();
+    watch(done);
+  };
+
+  $("#all-check").onclick = async () => {
+    $("#all-check").disabled = true;
+    await Promise.all(all().filter((x) => !busy(x)).map(look)); // one offline before may be back
+    const list = all().filter((x) => x.online && !busy(x));
+    start(list, "check", () => {
+      const n = all().filter((x) => x.c.paired && x.c.update).length;
+      const off = all().filter((x) => x.c.paired && !x.online).length;
+      toast((n ? `Mise à jour disponible pour ${plural(n, "horloge", "horloges")}` : "Aucune nouvelle mise à jour") + (off ? ` (${off} hors ligne)` : ""));
+    });
+  };
+  $("#all-install").onclick = () => {
+    const list = ready();
+    const names = list.map((x) => `${x.c.name || x.c.serial} : ${x.c.update}`).join("\n");
+    if (!list.length || !confirm(`Mettre à jour ${plural(list.length, "horloge", "horloges")} ?\n\n${names}\n\nElles peuvent redémarrer.`)) return;
+    start(list, "install", () => {
+      const good = list.filter((x) => x.online && !["error", "rolledback"].includes(x.u.state) && !x.c.update).length;
+      toast(good === list.length ? `${plural(good, "horloge mise", "horloges mises")} à jour` : `${good} sur ${list.length} à jour : voir la colonne État`, good !== list.length);
+    });
+  };
+  draw();
+  Promise.all(all().map(look)).then(() => { draw(); if (all().some(busy)) watch(); });
 }
 
 // ---- simulator -----------------------------------------------------------------------------------

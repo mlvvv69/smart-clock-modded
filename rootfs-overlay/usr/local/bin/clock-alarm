@@ -28,9 +28,10 @@
 #                            is started WARM_S before, silent (warm): many stations play an
 #                            ad to each new listener, and it's over by the time it rings.
 #                            A "radio" whose address is rss:FEED is a podcast (France Inter's
-#                            9 o'clock news): its latest episode, fetched JOURNAL_AHEAD_S
-#                            before into /run, decoded with faad (AAC), heard once; then the
-#                            wake sounds. Not fetched: the wake sounds
+#                            9 o'clock news): its latest episode, fetched as soon as it's
+#                            out and kept on the clock until the next one takes its place;
+#                            decoded with faad (AAC), heard once, then the wake sounds.
+#                            Not there JOURNAL_WAIT_S after the alarm: the wake sounds
 #   clock-alarm dawn MIN     the clock face's dawn simulator: MIN minutes before, 0 for off
 #   clock-alarm preview SOUND|off
 #                            play a sound (the clock face's sound chooser): a radio until
@@ -78,9 +79,13 @@ RADIO_UA=clock-alarm-radio		# wget's user agent: how silence finds the stream
 RADIO_START_S=15			# a radio silent that long: the wake sounds
 RADIO_RETRIES=3				# a radio dropping that many times running: the same
 PREVIEW_RADIO_S=180
-JOURNAL=$RUN/journal.m4a		# a podcast alarm's episode, fetched ahead
-JOURNAL_AHEAD_S=${CLOCK_ALARM_JOURNAL_AHEAD_S:-300}
-JOURNAL_FRESH_S=7200			# fetched longer ago: fetched again
+JOURNAL=$R/var/lib/clock/journal.m4a	# a podcast alarm's latest episode, kept; and .info:
+					# feed=, url=, date= (17 Dec 2026), title=
+JOURNAL_TRIED=$RUN/journal.tried	# when the feed was last asked
+JOURNAL_HOUR=9				# out from then on (France Inter's: about 9:13)
+JOURNAL_AHEAD_S=${CLOCK_ALARM_JOURNAL_AHEAD_S:-300}	# an alarm that soon, without it: asked every minute
+JOURNAL_WAIT_S=${CLOCK_ALARM_JOURNAL_WAIT_S:-20}	# ringing, not fetched yet: silent that long at most
+JOURNAL_MAX_S=600			# a download longer than that is given up
 WARM_S=${CLOCK_ALARM_WARM_S:-60}	# a radio alarm's stream starts that long before (silent)
 WARM_MAX_S=${CLOCK_ALARM_WARM_MAX_S:-150}	# a warm stream nobody rang for: stopped then
 LOG=$R/var/log/clock-alarm.log		# what the alarms did (the dashboard's Journaux)
@@ -285,6 +290,7 @@ write_next() {
 ring() {	# alarm
 	alarm=$1
 	[ -r $CACHE ] || sync
+	preview off				# a sound being tried in the sound chooser
 	sound=$(cfg sound)
 	media=$(cfg media)
 	choice=$(alarm_sound $alarm)		# chosen on the clock
@@ -389,15 +395,15 @@ ring() {	# alarm
 		sound_device
 		# the news: the latest episode (fetched ahead, else now), heard once
 		if [ -n "$feed" ]; then
-			if journal_ready "$feed" || journal_fetch "$feed"; then
+			if journal_wait "$feed" $JOURNAL_WAIT_S; then
 				start_ramp
 				echo radio > $RUN/alarm.playing
-				log "réveil $alarm : journal, $(cat $JOURNAL.title 2>/dev/null)"
+				log "réveil $alarm : journal, $(journal_info title)"
 				t0=$(date +%s)
 				journal_play
 				log "réveil $alarm : journal écouté ($(($(date +%s) - t0)) s), les sonneries prennent le relais"
 			else
-				log "réveil $alarm : pas de journal (Internet ?), les sonneries prennent le relais"
+				log "réveil $alarm : pas de journal (Internet absent ou trop lent ?), les sonneries prennent le relais"
 			fi
 		fi
 		# a radio started before (warm): heard from now on, past its ad
@@ -477,41 +483,105 @@ radio_stream() {	# url [seconds]
 }
 
 # ---- a podcast (rss:FEED in radios.conf): its latest episode ---------------------------------
-# The feed's first item (newest first), not Radio France's promotion at its end. Fetched
-# whole into $JOURNAL (tmpfs: 5 to 11 MB), as an MP4 file can't be decoded as it comes.
-journal_fetch() {	# feed
-	rm -f $JOURNAL.part $JOURNAL.xml
-	if ! wget -q -T 20 -U $RADIO_UA-feed -O $JOURNAL.xml "$1" 2>>$LOG; then
+# The feed's first item (newest first), not Radio France's promotion at its end. The daemon
+# (journal_due) fetches it as soon as it's out, whole (5 to 17 MB), as an MP4 file can't be
+# decoded as it comes; the one before is kept until the new one is there, then it's gone.
+# One download at a time (the daemon's, a ring, the preview): two would write the same file.
+journal_fetch() {	# feed; 3 at once when one is under way (journal_wait waits for it)
+	( flock -n 8 || exit 3; touch $JOURNAL_TRIED; journal_get "$1" ) 8>$RUN/journal.lock
+}
+
+journal_info() { sed -n "s/^$1=//p" $JOURNAL.info 2>/dev/null; }
+
+# the day of the latest episode there should be (yesterday's until JOURNAL_HOUR), or N before
+journal_day() {	# [N]
+	LC_ALL=C date -d "@$(($(date +%s) - JOURNAL_HOUR * 3600 - ${1:-0} * 86400))" '+%d %b %Y'
+}
+
+journal_have() {	# feed day
+	[ -s $JOURNAL ] && [ "$(journal_info feed)" = "$1" ] && [ "$(journal_info date)" = "$2" ]
+}
+
+# the latest episode is here
+journal_ready() { journal_have "$1" "$(journal_day)"; }
+
+# The latest episode, already there or within SECONDS: fetched now, or by whoever has begun.
+# Not out yet, or the feed out of reach: the one of the day before. Fails as soon as there's
+# nothing to hear; too slow, the download goes on, for the next time.
+journal_wait() {	# feed seconds
+	journal_ready "$1" && return 0
+	( journal_fetch "$1" ) </dev/null >/dev/null 2>&1 &
+	fetch=$!
+	i=0
+	while [ $i -lt $2 ]; do
+		sleep 1
+		i=$((i + 1))
+		kill -0 $fetch 2>/dev/null && continue
+		wait $fetch && return 0			# what we have is the feed's latest
+		flock -n $RUN/journal.lock true && break	# else someone else's download: wait
+	done
+	journal_ready "$1" || journal_have "$1" "$(journal_day 1)"
+}
+
+journal_get() {	# feed
+	rm -f $JOURNAL.part
+	if ! wget -q -T 20 -U $RADIO_UA-feed -O $RUN/journal.xml "$1" 2>>$LOG; then
 		log "journal : flux injoignable ($1)"
-		rm -f $JOURNAL.xml
+		rm -f $RUN/journal.xml
 		return 1
 	fi
-	u=$(awk '/<item>/ { item = 1 }
+	item=$(awk '/<item>/ { item = 1 }
+		item && /<title>/ && !t { s = $0; sub(/.*<title>/, "", s); sub(/<\/title>.*/, "", s); t = s }
+		item && /<pubDate>/ && !d { s = $0; sub(/.*<pubDate>[^0-9]*/, "", s); d = substr(s, 1, 11) }
 		item && /<enclosure/ && !/promotion/ {
-			sub(/.*<enclosure[^>]*url="/, ""); sub(/".*/, ""); gsub(/&amp;/, "\\&"); print; exit }' \
-		$JOURNAL.xml)
-	title=$(awk '/<item>/ { item = 1 }
-		item && /<title>/ { sub(/.*<title>/, ""); sub(/<\/title>.*/, ""); print; exit }' $JOURNAL.xml)
-	rm -f $JOURNAL.xml
+			s = $0; sub(/.*<enclosure[^>]*url="/, "", s); sub(/".*/, "", s); gsub(/&amp;/, "\\&", s); u = s }
+		/<\/item>/ { if (u) { print "url=" u; print "date=" d; print "title=" t; exit }; t = d = "" }' \
+		$RUN/journal.xml)
+	rm -f $RUN/journal.xml
+	u=$(echo "$item" | sed -n 's/^url=//p')
 	case "$u" in
 	https://*|http://*) ;;
 	*) log "journal : pas d'épisode dans le flux"; return 1 ;;
 	esac
-	if ! wget -q -T 20 -U $RADIO_UA-feed -O $JOURNAL.part "$u" 2>>$LOG ||
+	# nothing newer
+	[ -s $JOURNAL ] && [ "$(journal_info feed)" = "$1" ] && [ "$(journal_info url)" = "$u" ] && return 0
+	if ! timeout $JOURNAL_MAX_S wget -q -T 20 -U $RADIO_UA-feed -O $JOURNAL.part "$u" 2>>$LOG ||
 	   [ "$(wc -c < $JOURNAL.part)" -lt 100000 ]; then
 		log "journal : téléchargement raté"
 		rm -f $JOURNAL.part
 		return 1
 	fi
-	mv $JOURNAL.part $JOURNAL
-	echo "$1" > $JOURNAL.feed
-	echo "$title" > $JOURNAL.title
-	log "journal téléchargé : $title"
+	mv $JOURNAL.part $JOURNAL	# the one before is gone
+	printf 'feed=%s\n%s\n' "$1" "$item" > $JOURNAL.info.new && mv $JOURNAL.info.new $JOURNAL.info
+	log "journal téléchargé : $(journal_info title)"
 }
 
-# fetched from this feed, not long ago
-journal_ready() {	# feed
-	[ "$(cat $JOURNAL.feed 2>/dev/null)" = "$1" ] && fresh $JOURNAL $JOURNAL_FRESH_S
+# The daemon, every 5 s: an alarm has a podcast for sound and its latest episode isn't here:
+# the feed is asked every 5 min for 2 hours from JOURNAL_HOUR, then every half hour (a day
+# without news); every minute just before the alarm
+journal_due() {	# state
+	[ "$1" = ringing ] && return 0
+	feed=
+	gap=1800
+	for i in $(seq 1 $N_ALARMS); do
+		s=$(alarm_sound $i)
+		case "$s" in radio:*) ;; *) continue ;; esac
+		url=$(radio_url "${s#radio:}")
+		case "$url" in rss:*) ;; *) continue ;; esac
+		[ -n "$feed" ] || feed=${url#rss:}
+		[ "$feed" = "${url#rss:}" ] || continue		# one podcast is kept
+		t=$(next_time $i)
+		[ -n "$t" ] && [ $((t - $(date +%s))) -le $JOURNAL_AHEAD_S ] && gap=60
+	done
+	[ -n "$feed" ] && ! journal_ready "$feed" || return 0
+	h=$(date +%H)
+	h=${h#0}
+	if [ $gap = 1800 ]; then
+		[ $h -ge $JOURNAL_HOUR ] && [ $h -lt $((JOURNAL_HOUR + 2)) ] && gap=300
+		[ -s $JOURNAL ] || gap=300
+	fi
+	fresh $JOURNAL_TRIED $gap && return 0
+	( journal_fetch "$feed" ) </dev/null >/dev/null 2>&1 &
 }
 
 # faad decodes it (AAC; France Inter's: 48 kHz stereo) to raw samples (into a pipe, its WAV
@@ -585,15 +655,7 @@ warm_due() {	# state
 		case "$s" in radio:*) ;; *) continue ;; esac
 		url=$(radio_url "${s#radio:}")
 		[ -n "$url" ] || continue
-		case "$url" in
-		rss:*)	# a podcast: its episode, fetched JOURNAL_AHEAD_S before
-			[ $left -le $JOURNAL_AHEAD_S ] || continue
-			journal_ready "${url#rss:}" && continue
-			pgrep -f $RADIO_UA-feed >/dev/null && continue
-			log "réveil $i : journal téléchargé d'avance"
-			( journal_fetch "${url#rss:}" ) </dev/null >/dev/null 2>&1 &
-			continue ;;
-		esac
+		case "$url" in rss:*) continue ;; esac	# a podcast: journal_due
 		[ $left -le $WARM_S ] || continue
 		warm_start "$url"
 		log "réveil $i : radio connectée d'avance, en silence ($s)"
@@ -686,7 +748,7 @@ preview() {	# SOUND | off
 		'') return 0 ;;
 		rss:*)	# a podcast: its latest episode, once fetched
 			sound_device
-			( { journal_ready "${url#rss:}" || journal_fetch "${url#rss:}"; } &&
+			( journal_wait "${url#rss:}" $PREVIEW_RADIO_S &&
 				journal_play $PREVIEW_RADIO_S ) </dev/null >/dev/null 2>&1 &
 			;;
 		*) radio_stream "$url" $PREVIEW_RADIO_S </dev/null >/dev/null 2>&1 & ;;
@@ -888,9 +950,11 @@ while :; do
 			[ "$st" = snoozed ] && silence
 			ring $i
 			st=ringing
-			case "$a" in *" Once")	# a one-off: switch it off
+			case "$a" in *" Once")	# a one-off: switch it off (Home Assistant down:
+				# told later, before the next sync, which would switch it on again)
 				ha /api/services/input_boolean/turn_off \
-					"{\"entity_id\":\"input_boolean.smart_clock_alarm_$i\"}" >/dev/null 2>&1
+					"{\"entity_id\":\"input_boolean.smart_clock_alarm_$i\"}" >/dev/null 2>&1 ||
+					echo $i >> $PENDING
 				sed -i "s/^alarm$i=on /alarm$i=off /" $CACHE
 				write_next ;;
 			esac
@@ -899,6 +963,7 @@ while :; do
 	fi
 
 	warm_due "$st"
+	journal_due "$st"
 
 	# the nap: alarm 0
 	n=$(cat $NAP 2>/dev/null)

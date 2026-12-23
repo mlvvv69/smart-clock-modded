@@ -60,6 +60,7 @@ var restartFor = map[string][]string{
 	"/usr/local/bin/clock-alarm":     {"clock-alarm"},
 	"/usr/local/bin/clock-bt-trust":  {"clock-bt-trust"},
 	"/usr/local/bin/squeezelite":     {"squeezelite"},
+	"/usr/local/bin/music-player":    {"squeezelite"},
 	"/usr/local/sbin/btrelay":        {"btrelay"},
 	"/etc/asound.conf":               {"squeezelite", "bluealsa-aplay"},
 	"/usr/local/share/clock/sounds/": {},
