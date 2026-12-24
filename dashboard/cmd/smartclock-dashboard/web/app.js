@@ -53,6 +53,26 @@ const dur = (s) => s < 3600 ? `${Math.round(s / 60)} min` : s < 86400 ? `${Math.
 const size = (n) => n > 1e6 ? `${(n / 1e6).toFixed(1)} Mo` : `${Math.round(n / 1e3)} ko`;
 const plural = (n, one, many) => `${n} ${n > 1 ? many : one}`;
 
+// A file field as a wide zone. The field itself covers all of it, unseen: dropping a file on
+// the zone, clicking it and reaching it with the keyboard are the browser's own doing.
+const dropZone = (attrs) => `<label class="drop"><input type="file" ${attrs}><b>Dépose ton fichier ici</b><span class="muted small">ou clique pour le choisir</span></label>`;
+const zoneOf = (e) => e.target instanceof Element ? e.target.closest(".drop") : null;
+document.addEventListener("change", (e) => {
+  const z = zoneOf(e), f = z && e.target.files[0];
+  if (!z) return;
+  z.classList.toggle("full", !!f);
+  $("b", z).textContent = f ? f.name : "Dépose ton fichier ici";
+  $("span", z).textContent = f ? `${size(f.size)}, clique ou dépose pour en changer` : "ou clique pour le choisir";
+});
+for (const t of ["dragenter", "dragover", "dragleave", "drop"]) document.addEventListener(t, (e) => {
+  const z = zoneOf(e);
+  if (z) return z.classList.toggle("over", t === "dragenter" || t === "dragover");
+  // just beside a zone, the browser would leave the page to open the file
+  if (!e.dataTransfer || !e.dataTransfer.types.includes("Files")) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = "none";
+});
+
 // ---- routing --------------------------------------------------------------------------------
 const routes = [
   [/^#\/login$/, pageLogin],
@@ -461,13 +481,14 @@ function tabCustom(c, s) {
   const hides = s.look && s.look.faces.find((f) => f.key === s.look.face && !f.back);
   $("#tab").innerHTML = `<div class="cols">
     ${["day", "night"].map((w) => `<div class="panel"><h2>${w === "day" ? "Fond d'écran" : "Fond de nuit"}</h2>
-      <input type="file" accept="image/*" data-wall="${w}"><img class="preview" data-prev="${w}" hidden alt="">
+      ${dropZone(`accept="image/*" data-wall="${w}"`)}<img class="preview" data-prev="${w}" hidden alt="">
       <div class="row"><button class="primary" data-send="${w}" disabled>Envoyer</button><span class="muted small">Recadrée en 800 × 480.</span></div>
       ${w === "day" && hides ? `<p class="muted small">Le cadran ${esc(hides.name)} a son propre fond : la photo se verra sur <a href="#/clock/${encodeURIComponent(c.serial)}/look">un autre cadran</a>.</p>` : ""}</div>`).join("")}
   </div>
   <div class="panel"><h2>Sonneries</h2>
     <table><tbody>${s.wake_sounds.map((n) => `<tr><td>${esc(n.replace(/^\d+-/, ""))}</td><td class="muted mono">${esc(n)}.wav</td><td class="right"><button class="small danger" data-del="${esc(n)}">Supprimer</button></td></tr>`).join("") || `<tr><td class="muted">Aucune : carillon par défaut.</td></tr>`}</tbody></table>
-    <div class="row"><input id="snd-name" placeholder="Nom"><input type="file" id="snd-file" accept=".wav,.mp3,audio/wav,audio/mpeg"><button id="snd-up">Ajouter</button></div>
+    ${dropZone('id="snd-file" accept=".wav,.mp3,audio/wav,audio/mpeg"')}
+    <div class="row"><input id="snd-name" placeholder="Nom (facultatif)" style="flex:1;min-width:180px"><button id="snd-up">Ajouter</button></div>
     <p class="muted small">WAV ou MP3, 4 minutes et 4 sonneries au plus.</p></div>`;
   for (const w of ["day", "night"]) {
     const input = $(`[data-wall="${w}"]`), prev = $(`[data-prev="${w}"]`), send = $(`[data-send="${w}"]`);
@@ -625,7 +646,8 @@ async function pageUpdates() {
       <div class="row"><button id="all-check">Rechercher des mises à jour</button><button class="primary" id="all-install" disabled>Tout mettre à jour</button></div></div>
     <div class="panel list"><table><thead><tr><th>Horloge</th><th>Version installée</th><th class="hide-narrow">Disponible</th><th>État</th></tr></thead><tbody id="fleet"></tbody></table></div>
     <div class="panel"><h2>Nouvelle version</h2>
-      <div class="row"><input type="file" id="pkg" accept=".gz,.tgz,application/gzip"><input id="notes" placeholder="Notes (facultatif)" style="flex:1;min-width:220px"><button class="primary" id="up">Envoyer</button></div>
+      ${dropZone('id="pkg" accept=".gz,.tgz,application/gzip"')}
+      <div class="row"><input id="notes" placeholder="Notes (facultatif)" style="flex:1;min-width:220px"><button class="primary" id="up">Envoyer</button></div>
       <p class="muted small">Fichier <span class="mono">smartclock-update-VERSION.tar.gz</span> produit par <span class="mono">tools/mkupdate.sh</span>. Les horloges l'installent à la demande ; elle s'essaie d'abord dans le <a href="#/simulator">simulateur</a>.</p></div>
     <div class="panel list"><table><thead><tr><th>Version</th><th>Notes</th><th>Destinée à</th><th></th></tr></thead><tbody>${pkgs.map((p) => `
       <tr data-v="${esc(p.version)}" style="vertical-align:top"><td><span class="mono">${esc(p.version)}</span><div class="muted small">${esc(size(p.size))}, ${plural(p.files, "fichier", "fichiers")}, ${esc(ago(p.uploaded))}</div></td>

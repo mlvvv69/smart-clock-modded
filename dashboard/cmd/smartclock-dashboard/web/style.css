@@ -92,8 +92,20 @@ input:disabled, select:disabled { opacity: .5; }
 input:focus, select:focus, textarea:focus { outline: 2px solid var(--link); outline-offset: -1px; }
 input[type=checkbox] { accent-color: var(--ink); width: 16px; height: 16px; margin: 0; }
 input[type=range] { padding: 0; height: auto; accent-color: var(--ink); width: 260px; max-width: 100%; }
-input[type=file] { height: auto; padding: 4px; border-style: dashed; max-width: 100%; }
 textarea { width: 100%; min-height: 64px; resize: vertical; }
+/* a file field: a wide zone to drop on, with the field over all of it */
+.drop {
+  position: relative; display: grid; place-content: center; justify-items: center; gap: 2px;
+  min-height: 140px; padding: 16px 20px; text-align: center;
+  border: 2px dashed var(--line-2); border-radius: 12px; background: var(--bg);
+  transition: background-color .15s, border-color .15s;
+}
+.drop input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.drop b { font-weight: 600; font-size: 15px; overflow-wrap: anywhere; }
+.drop:hover { background: var(--hover); }
+.drop.full { border-style: solid; }
+.drop.over { border-color: var(--link); background: color-mix(in srgb, var(--link) 12%, var(--panel)); }
+.drop:focus-within { border-color: var(--link); }
 label.field { display: grid; gap: 4px; font-size: 13px; color: var(--ink-2); }
 label.check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
 

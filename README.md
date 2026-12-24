@@ -6,6 +6,8 @@
 
 # 🔌 Port USB : PC, ou chargeur de téléphone
 
+# 📂 Tableau de bord : une grande zone pour déposer tes fichiers
+
 ![Le réveil qui sonne, avec sa barre de volume](docs/images/cadran-sonnerie.png)
 
 ---

@@ -359,6 +359,12 @@ api DELETE "/api/clocks/$S1" > /dev/null
 [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18791/status)" = 403 ] || fail "unpaired agent answers"
 ok "unpair"
 
+# every file field is a wide drop zone (dropZone in app.js), none a bare browser button
+W=$PROJ/dashboard/cmd/smartclock-dashboard/web
+[ "$(grep -o 'type="file"' "$W/app.js" | wc -l)" -eq 1 ] && [ "$(grep -o '\${dropZone(' "$W/app.js" | wc -l)" -eq 3 ] ||
+	fail "a file field isn't a drop zone"
+ok "files: dropped on wide zones"
+
 # the page: a key handler written "e.key === ... && ..." returns false for every other key and
 # cancels it, so nothing can be typed in that field (the login and pairing-code bug)
 ! grep -nE '\.onkey(down|press)[^;]*=>[^{]*&&' "$PROJ/dashboard/cmd/smartclock-dashboard/web/app.js" ||
