@@ -180,7 +180,7 @@ Le script n'écrit jamais une partition du slot B.
 | Toucher la pochette | retour à l'horloge, le morceau reste dans la pastille du bas |
 | Toucher la pastille musique | l'écran musique (sans musique, elle rappelle de se connecter en Bluetooth à « Smart Clock ») |
 | Les deux boutons de volume ensemble | lecture/pause |
-| Volume + / − | le volume, affiché dans une capsule en haut |
+| Volume + / − | le volume, affiché dans une capsule en haut ; aussi pendant que le réveil sonne |
 
 Sans toucher l'écran, les réveils, la météo et le minuteur (s'il ne tourne pas) laissent la place
 à l'horloge au bout de 30 s, les réglages au bout de 2 minutes, et l'écran musique 30 s après l'arrêt
@@ -220,16 +220,20 @@ redevienne sombre, ou 10 minutes sans toucher. Réglable dans `clockface.conf`
 
 ### Le réveil
 
-- Il ne se répète (9 min) ou ne s'arrête qu'avec **Répéter** / **Arrêter** à l'écran : les
-  boutons et les tapes sur le boîtier ne font rien pendant qu'il sonne. Sans réponse, il
-  s'arrête seul au bout de 30 minutes.
+- Il ne se répète ou ne s'arrête qu'avec **Répéter** / **Arrêter** à l'écran : les boutons
+  changent seulement son volume, et les tapes sur le boîtier ne font rien pendant qu'il sonne.
+  Sans réponse, il s'arrête seul au bout de 30 minutes.
+- **Répéter** attend 9 minutes, ou ce qu'on choisit dans Réglages → Réveil, de 1 à 60 minutes
+  (laisser le doigt sur − ou + pour aller vite). Le bouton rappelle la durée pendant la sonnerie.
 - **Son** (en touchant un réveil) : une radio, une des sonneries, ou « Toutes à la suite », en boucle jusqu'à
-  Arrêter. Le volume part 15 dB sous celui du réveil et monte en continu (un cran de 0,5 dB
-  à la fois) jusqu'au maximum en une minute. Le volume du réveil (Home Assistant, « Smart Clock alarm
-  volume ») vaut 85 par défaut et jamais moins de 70 : l'échelle est de 0,5 dB par cran
-  (100 = 0 dB), 50 serait déjà -25 dB. Les sonneries viennent de `$BUILD/wake-sounds` à la construction
+  Arrêter. Les sonneries viennent de `$BUILD/wake-sounds` à la construction
   (`N-Nom.wav`, 48 kHz 16 bits stéréo : N donne l'ordre, Nom ce que l'écran affiche).
-- **Simulateur d'aube** (Réglages → Matin, 15, 30 ou 45 min) : avant le réveil, l'écran passe du
+- **Volume** : le même que celui de la musique. Il part 15 dB plus bas et monte en continu (un cran
+  de 0,5 dB à la fois) en une minute, jusqu'au volume de l'horloge, ou jusqu'à 50 s'il est plus bas :
+  un volume oublié à zéro ne fait pas rater le réveil. Pendant qu'il sonne, la barre à l'écran et les
+  boutons le changent : il ne monte plus, et il reste où on l'a mis, même après Arrêter. Sinon, il
+  revient ensuite où il était.
+- **Simulateur d'aube** (Réglages → Réveil, 15, 30 ou 45 min) : avant le réveil, l'écran passe du
   rouge profond à l'orange puis au blanc, et le rétroéclairage monte de façon exponentielle
   de son minimum à son maximum ; il reste au maximum pendant la sonnerie, et revient à la
   luminosité normale pendant la répétition. Un réveil réglé moins de 5 minutes à l'avance n'a
@@ -294,6 +298,17 @@ screen /dev/ttyACM0 115200       # console, connecté en root directement
 
 Le réseau USB (`192.168.7.2`) bloque sur les gros transferts : pour copier des fichiers,
 passe par le Wi-Fi (`scp`, avec une clé SSH).
+
+### Recharger un téléphone sur le port USB
+
+Réglages → Appareil → **Port USB** : **PC** (au départ) relie l'horloge à un ordinateur, **Chargeur**
+met du courant sur le port. **En Chargeur, ne branche jamais un ordinateur, même éteint** : les deux
+donneraient du courant sur le même fil, ce qui peut abîmer son port.
+
+L'horloge refuse de passer en Chargeur si elle a vu un ordinateur depuis son démarrage : débranche-le,
+puis redémarre-la. Elle ne peut pas voir un ordinateur éteint. Si elle s'arrête en passant en
+Chargeur, elle revient à PC au démarrage suivant. Détails dans
+[05](05-usb-and-alpine.md#the-port-as-a-charger).
 
 ## Revenir à Android
 

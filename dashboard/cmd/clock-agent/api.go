@@ -30,6 +30,8 @@ import (
 const (
 	alarmCtl         = "/usr/local/bin/clock-alarm"
 	volumeCtl        = "/usr/local/bin/clock-volume"
+	usbCtl           = "/usr/local/bin/clock-usb"
+	usbFile          = "/run/clock/usb"
 	wakeDir          = "/usr/local/share/clock/wake"
 	maxWake          = 4 // the clock face's sound chooser shows four
 	radiosConf       = "/etc/clock/radios.conf"
@@ -46,6 +48,11 @@ func serve() error {
 	go faceWatch()
 	go hotspotLoop()
 	go bootCheckWatch()
+	go func() { // what its USB port does; as a charger, it takes its time as the clock starts
+		if out, err := run(usbCtl, "boot"); err != nil {
+			log.Printf("clock-usb boot: %v %s", err, out)
+		}
+	}()
 
 	mux := http.NewServeMux()
 	handle := func(pattern string, h func(w http.ResponseWriter, r *http.Request, body []byte) (any, error)) {
@@ -106,6 +113,7 @@ func serve() error {
 	handle("DELETE /wifi", apiWifiDelete)
 	handle("POST /reboot", apiReboot)
 	handle("POST /bluetooth", apiBluetooth)
+	handle("POST /usb", apiUSB)
 	handle("GET /logs", apiLogs)
 	handle("POST /update", apiUpdate)
 	handle("POST /rename", apiRename)
@@ -281,6 +289,7 @@ func apiStatus(w http.ResponseWriter, r *http.Request, b []byte) (any, error) {
 		"alarms":     al, "alarm_state": readKV("/run/clock/alarm")["state"],
 		"alarm_next":   readTrim("/run/clock/alarm-next"),
 		"alarm_volume": kv["volume"], "wake": kv["wake"], "dawn": atoi(kv["dawn"]),
+		"snooze": snoozeMin(kv), "usb": usbPort(),
 		"sound": kv["sound"], "media_alarm": kv["media"],
 		"wake_sounds": wakeSounds(), "has_music": fileExists("/etc/clock/ha.conf"),
 		"radios":    radios(),
@@ -292,6 +301,47 @@ func apiStatus(w http.ResponseWriter, r *http.Request, b []byte) (any, error) {
 		"wifi_ap": readKV(apFile)["ssid"], "boot_check": bootCheckPending(),
 		"look": readLook(),
 	}, nil
+}
+
+// snoozeMin: how long Répéter waits, minutes (clock-alarm's own rule: 9 until it's chosen)
+func snoozeMin(kv map[string]string) int {
+	if n := atoi(kv["snooze"]); n >= 1 && n <= 60 {
+		return n
+	}
+	return 9
+}
+
+// usbPort: what the USB port does (clock-usb); nil when the clock doesn't say
+func usbPort() map[string]string {
+	kv := readKV(usbFile)
+	if kv["state"] == "" {
+		return nil
+	}
+	return map[string]string{"mode": kv["mode"], "state": kv["state"]}
+}
+
+func apiUSB(w http.ResponseWriter, r *http.Request, b []byte) (any, error) {
+	var in struct {
+		Mode string `json:"mode"`
+	}
+	if err := json.Unmarshal(b, &in); err != nil {
+		return nil, err
+	}
+	if in.Mode != "pc" && in.Mode != "charger" {
+		return nil, errors.New("port USB : pc ou charger")
+	}
+	done := make(chan struct{})
+	go func() {
+		if out, err := run(usbCtl, in.Mode); err != nil {
+			log.Printf("clock-usb %s: %v %s", in.Mode, err, out)
+		}
+		close(done)
+	}()
+	select { // just after a start it waits: the state says so
+	case <-done:
+	case <-time.After(3 * time.Second):
+	}
+	return usbPort(), nil
 }
 
 func rescueReason() string {
@@ -438,6 +488,12 @@ func apiAlarmSetting(w http.ResponseWriter, r *http.Request, b []byte) (any, err
 		if n := atoi(in.Value); n < 0 || n > 60 {
 			return nil, errors.New("aube : 0 à 60 min")
 		}
+	case "snooze":
+		n, err := strconv.Atoi(in.Value)
+		if err != nil || n < 1 || n > 60 {
+			return nil, errors.New("répéter : 1 à 60 min")
+		}
+		in.Key, in.Value = "snooze-min", strconv.Itoa(n)
 	case "wake":
 		if !validSound(in.Value) {
 			return nil, errors.New("sonnerie inconnue")

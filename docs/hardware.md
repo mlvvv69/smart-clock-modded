@@ -30,7 +30,7 @@ numbers are `387 + SoC pin` (the SoC GPIO chip's base on this kernel).
 | Volume down button | MT6392 PMIC home key, exported as gpio 576, high while pressed | `mtk-pmic-keys` turns it into a GPIO, not a key | `clockkeys` |
 | Mic switch | SoC GPIO 23 (gpio 410), low when the mics are off | GPIO | `clockkeys` |
 | RGB LED | — | `/sys/class/leds/{red,green,blue}` | Kernel driver |
-| USB | MUSB (`musb-hdrc`), USB 2.0 on a USB-A port | Device mode via `swmode` | Gadget: ACM + ECM |
+| USB | MUSB (`musb-hdrc`), USB 2.0 on a USB-A port | Device mode via `swmode` | Gadget: ACM + ECM, or a charger: `clock-usb` ([05](05-usb-and-alpine.md#the-port-as-a-charger)) |
 | UART | ttyMT0 on USB-A pins 5/6 | 1.8 V, 921600 8N1 | Not used here |
 
 Other GPIOs used by the stock app: 15 and 16 are the BMA253 accelerometer's tap

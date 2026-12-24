@@ -8,8 +8,8 @@ sous Linux :
   nom, sa pièce, sa version, en ligne ou non, et une capture de son écran ;
 - **l'association** d'une nouvelle horloge, avec un code à 6 chiffres affiché sur l'horloge ;
 - pour chaque horloge : l'écran en direct, un message à afficher, « faire sonner pour la
-  trouver », les 3 réveils, la sonnerie, le simulateur d'aube, tester le réveil, la luminosité,
-  le volume, le Bluetooth visible ou caché, tes photos en fond d'écran (jour et nuit, n'importe
+  trouver », les 3 réveils, la sonnerie, le simulateur d'aube, la durée de « Répéter », tester le réveil, la luminosité,
+  le volume (le même pour la musique et les réveils), le Bluetooth visible ou caché, tes photos en fond d'écran (jour et nuit, n'importe
   quelle image : recadrée en 800 × 480 ; celle du jour s'affiche aussitôt), les sonneries (WAV ou MP3), le nom, redémarrer le cadran ou
   l'horloge, les journaux, l'historique, la dissociation ;
 - **le cadran** (onglet *Cadran*) : les 12 cadrans et leur couleur, les 18 fonds d'écran, le
@@ -28,6 +28,8 @@ sous Linux :
   changement du mot de passe, une sauvegarde ;
 - **le Wi-Fi** de chaque horloge (onglet *Système*) : le réseau utilisé, les réseaux
   enregistrés, et un nouveau réseau à essayer (voir *Changer de Wi-Fi*) ;
+- **le port USB** (onglet *Système*) : relier un ordinateur, ou recharger un téléphone. En
+  chargeur, n'y branche jamais un ordinateur ;
 - le **mode secours**, quand le cadran plante : un bandeau sur la page *Général*, avec
   *Relancer le cadran* et *Revenir à la version précédente*.
 

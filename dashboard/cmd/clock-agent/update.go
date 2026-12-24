@@ -69,6 +69,7 @@ var restartFor = map[string][]string{
 	"/usr/local/bin/clock-agent":     {}, // handled apart: the agent restarts last
 	"/etc/clock/version":             {"clockface"},
 	"/usr/local/bin/clock-volume":    {},
+	"/usr/local/bin/clock-usb":       {},
 }
 
 func setUpdate(kv ...string) { writeKV(updateFile, kv...) }

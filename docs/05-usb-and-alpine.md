@@ -27,6 +27,27 @@ Known problem: the USB network link handles pings and interactive use, but **bul
 transfers stall** after roughly 30–230 KB in either direction. So we move files with
 `fastboot flash` or over Wi-Fi instead.
 
+### The port as a charger
+
+Lenovo's system charges a phone on this port. Here the kernel's own switch by the ID pin is compiled
+out (`CONFIG_MTK_MUSB_SW_WITCH_MODE`), and [`initramfs/init`](../initramfs/init) chooses the device
+side at each start, so nothing gives the port its 5 V. Writing `host` to `swmode` does
+(`mt_usb_set_vbus`), and `device` takes it away.
+
+[`clock-usb`](../rootfs-overlay/usr/local/bin/clock-usb) does it, from Réglages or the dashboard: `pc`
+(the default) or `charger`, kept in `/var/lib/clock/usb`. A computer gives 5 V too, and two supplies on
+one line can harm its port, so:
+
+- it never switches once a computer has been seen, in `/sys/class/udc/*/state` or `current_speed`. This
+  kernel leaves the state at `configured` after an unplugging, so it takes a restart without the
+  computer. A computer that's off isn't seen: hence the warning on the screen;
+- at a start it waits until 45 s of uptime, for a computer to show up, before switching;
+- it writes `/var/lib/clock/usb.trying` just before, and removes it 20 s later: found at the next start,
+  it means that the clock went down with it, and the port goes back to `pc`.
+
+This comes from reading the kernel's source (`usb20.c`, `usb20_host.c`), and is tested against made-up
+files ([`tests/test-usb.sh`](../tests/test-usb.sh)).
+
 The community UART (USB-A pins 5/6, **1.8 V**, 921600 baud) is documented in
 [lenovo-cube-hacking](https://github.com/untocodes/lenovo-cube-hacking), but none of this
 work needed it.

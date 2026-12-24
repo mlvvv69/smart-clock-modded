@@ -133,8 +133,10 @@ or the network is down. When one rings it:
 - plays the sound, from quiet up to the alarm volume over a minute: a built-in sound
   straight to the speaker (`/usr/local/share/clock/sounds/`), or the music through Music
   Assistant (the Chime if it doesn't start within 10 s),
-- shows a Snooze / Stop screen; any button press snoozes (9 minutes), holding both stops,
-- stops by itself after 30 minutes, stops only music it started, and puts the volume back,
+- shows a Snooze / Stop screen with the volume's bar; the buttons change the volume. Snooze waits 9
+  minutes, or what's chosen on the clock (`clock-alarm snooze-min 1-60`),
+- stops by itself after 30 minutes, stops only music it started, and puts the volume back
+  (unless it was changed meanwhile),
 - fires `smart_clock_alarm` events (`state`: ringing / snoozed / stopped; `alarm`: 1-3) for
   automations, e.g. fading the bedroom lights up.
 

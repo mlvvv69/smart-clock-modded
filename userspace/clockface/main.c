@@ -24,14 +24,16 @@
  *     sound.
  *   - The timer and the nap (clock-alarm too).
  *   - Réglages, a tile a subject: the face and its colour, the background and the glass, the screen
- *     and the sound, the weather, the morning, the night screen, and Appareil (the Wi-Fi, pairing with
- *     the dashboard, updates: clock-agent; see dashboard/). A finger held on the clock opens the faces.
+ *     and the sound, the weather, the alarm's surroundings (dawn, summary, Répéter), the night screen, and
+ *     Appareil (the Wi-Fi, pairing with the dashboard, updates: clock-agent, see dashboard/; and what
+ *     the USB port does: clock-usb). A finger held on the clock opens the faces.
  * Swiping down, on any page, opens the control centre: the brightness (a slider, or Auto: autobright,
- * through /var/lib/clock/brightness) and the volume (clock-volume, also the alarms' volume). A message
+ * through /var/lib/clock/brightness) and the volume (clock-volume: one for the music and the alarms). A message
  * from the dashboard shows as a banner at the top (/run/clock/notice) until a tap.
  *
- * While an alarm rings, Répéter / Arrêter cover everything (the buttons do nothing then: only the
- * screen snoozes or stops it); while snoozed, tapping the bell stops it. With the dawn simulator on,
+ * While an alarm rings, Répéter / Arrêter and the volume's bar cover everything (the buttons change
+ * the volume then, but only the screen snoozes or stops it); while snoozed, tapping the bell stops
+ * it. How long Répéter waits is chosen in Réglages. With the dawn simulator on,
  * the screen rises like a sunrise before the alarm (update_dawn). Stopping an alarm opens the
  * morning's summary: the weather and what to take, sunrise and sunset, the moon, the next holiday.
  *
@@ -127,6 +129,7 @@
 #define TOUCH_DEV	"/dev/input/event1"
 #define MEDIA_LINGER_S	30
 #define ALARM_CTL	"/usr/local/bin/clock-alarm"
+#define USB_CTL		"/usr/local/bin/clock-usb"
 #define VOLUME_MAX	100
 #define VOLUME_SHOW_MS	2000
 #define N_ALARMS	3
@@ -144,7 +147,8 @@
 static char weather_file[256], forecast_file[256], media_file[256], alarm_file[256],
 	    alarm_next_file[256], volume_file[256], alarms_file[256], conf_file[256],
 	    brightness_file[256], status_file[256], dawn_file[256], wake_dir[256],
-	    air_file[256], vigilance_file[256], timer_file[256], nap_file[256];
+	    air_file[256], vigilance_file[256], timer_file[256], nap_file[256],
+	    usb_file[256];
 static char font_dir[256] = "/usr/share/fonts/clock";
 static char media_ctl[300] = "/usr/local/bin/bt-media";
 
@@ -2385,6 +2389,8 @@ static void show_volume(int level)
 }
 
 static bool cc_is_open(void);
+static bool vol_held(void);
+static void vol_bars(int level);
 
 /* Show the volume when volume_file changes (not for its state at startup) */
 static void check_volume(lv_timer_t *t)
@@ -2400,6 +2406,8 @@ static void check_volume(lv_timer_t *t)
 		return;
 	if (st.st_mtim.tv_sec == last.tv_sec && st.st_mtim.tv_nsec == last.tv_nsec)
 		return;
+	if (started && vol_held())		/* our own steps coming back: once it's let go */
+		return;
 	last = st.st_mtim;
 	if (!started) {
 		started = true;
@@ -2410,11 +2418,13 @@ static void check_volume(lv_timer_t *t)
 			level = -1;
 		fclose(f);
 	}
-	/* while an alarm rings, its fade-up would cover Répéter / Arrêter; the control centre
-	 * has its own slider */
-	if (level < 0 || !strcmp(alarm_state, "ringing") || cc_is_open())
+	if (level < 0)
 		return;
-	show_volume(level > VOLUME_MAX ? VOLUME_MAX : level);
+	level = LV_MIN(level, VOLUME_MAX);
+	vol_bars(level);
+	/* a ringing alarm and the control centre have their own bar */
+	if (strcmp(alarm_state, "ringing") && !cc_is_open())
+		show_volume(level);
 }
 
 static void create_volume(lv_obj_t *scr)
@@ -3010,7 +3020,8 @@ static void load_choices(void)
 
 /* ---- alarms ------------------------------------------------------------------------------- */
 
-static lv_obj_t *al_bell, *al_ring_l;
+static lv_obj_t *al_bell, *al_ring_l, *al_again_l;
+static int snooze_min;			/* how long Répéter waits, minutes (clock-alarm's snooze=) */
 static char al_alarm_text[128];		/* the bell's text, when the timer or a nap doesn't take it */
 static int al_ringing_n;		/* the alarm ringing: 0 is the nap */
 static void al_pill_refresh(void);
@@ -3086,6 +3097,16 @@ static bool file_changed(const char *path, struct timespec *last)
 
 static time_t next_alarm_time(void);
 
+static void load_snooze(void)
+{
+	char v[16];
+
+	kv_get(alarms_file, "snooze", v, sizeof(v));
+	snooze_min = atoi(v);
+	if (snooze_min < 1 || snooze_min > 60)
+		snooze_min = 9;			/* clock-alarm's, until chosen */
+}
+
 /* how long until t: "dans 7 h 30", "dans 45 min", "dans 2 j 4 h". Rounded up to the minute, so
  * it agrees with the time shown (at 18:40:30, 07:00 is in 12 h 20). */
 static void fmt_until(char *out, size_t len, time_t t)
@@ -3141,6 +3162,9 @@ static void update_alarm(lv_timer_t *t)
 	/* ringing: the full-screen view, above everything */
 	if (changed && !strcmp(alarm_state, "ringing")) {
 		set_text_if(al_ring_l, al_ringing_n == 0 ? "Sieste" : "Réveil");
+		load_snooze();
+		snprintf(buf, sizeof(buf), "Répéter · %d min", snooze_min);
+		set_text_if(al_again_l, buf);
 		lv_obj_set_hidden(vol_panel, true);
 		cc_close_now();
 		lv_obj_set_hidden(alarm_panel, false);
@@ -3936,7 +3960,35 @@ static void create_alarm_editor(lv_obj_t *scr)
 }
 
 
-/* ---- the dawn's length, for Réglages -------------------------------------------------------- */
+/* ---- how long Répéter waits, and the dawn's length, for Réglages ------------------------------- */
+static const int snooze_steps[] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 20, 25, 30, 45, 60 };
+#define N_SNOOZE	(int)(sizeof(snooze_steps) / sizeof(snooze_steps[0]))
+static lv_timer_t *snooze_timer;	/* running: a length not saved yet */
+
+/* the next step up or down, from any length */
+static void snooze_step(bool more)
+{
+	int i;
+
+	if (more) {
+		for (i = 0; i < N_SNOOZE - 1 && snooze_steps[i] <= snooze_min; i++)
+			;
+	} else {
+		for (i = N_SNOOZE - 1; i > 0 && snooze_steps[i] >= snooze_min; i--)
+			;
+	}
+	snooze_min = snooze_steps[i];
+}
+
+static void save_snooze(lv_timer_t *t)
+{
+	char v[16];
+
+	lv_timer_pause(t);
+	snprintf(v, sizeof(v), "%d", snooze_min);
+	alarm_setting("snooze-min", v);
+}
+
 static const int dawn_lengths[] = { 15, 30, 45 };
 #define N_DAWN		(int)(sizeof(dawn_lengths) / sizeof(dawn_lengths[0]))
 static int dawn_len = 30;		/* the length chosen, kept while it's off */
@@ -4136,6 +4188,8 @@ static void create_dawn(lv_obj_t *scr)
 	lv_timer_create(update_dawn, 2000, NULL);
 }
 
+static void create_ring_volume(void);
+
 static void create_alarm_views(lv_obj_t *scr)
 {
 	lv_obj_t *row, *l, *b;
@@ -4159,15 +4213,16 @@ static void create_alarm_views(lv_obj_t *scr)
 	al_bell = icon(row, IC_BELL, 26, LV_OPA_COVER);
 	l = al_ring_l = text(row, f_body_b, 230);
 	lv_label_set_text(l, "Réveil");
-	lv_obj_align(row, LV_ALIGN_TOP_MID, 0, 44);
+	lv_obj_align(row, LV_ALIGN_TOP_MID, 0, 20);
 
 	alarm_time = big_time_create(alarm_panel, f_time, 190);
-	lv_obj_align(alarm_time, LV_ALIGN_TOP_MID, 0, top_at(f_time, 262));
+	lv_obj_align(alarm_time, LV_ALIGN_TOP_MID, 0, top_at(f_time, 210));
+	create_ring_volume();
 
 	row = box(alarm_panel);
 	row_layout(row, LV_FLEX_ALIGN_CENTER, 24);
 	lv_obj_align(row, LV_ALIGN_BOTTOM_MID, 0, -40);
-	pill_button(row, "Répéter", 420, 100, f_title, on_alarm_button, "snooze");
+	al_again_l = lv_obj_get_child(pill_button(row, "Répéter", 420, 100, f_title, on_alarm_button, "snooze"), 0);
 	b = pill_button(row, "Arrêter", 260, 100, f_title, on_alarm_button, "stop");
 	solid(b, ORANGE, 0xffffff);
 
@@ -4693,6 +4748,11 @@ static bool dev_busy(void)
 
 /* The Wi-Fi's line: the network and address, or the clock's own Wi-Fi
  * (clock-agent's hotspot: /run/clock/wifi-ap) with what to type on the phone. */
+static lv_obj_t *dev_usb, *dev_usb_text, *dev_usb_ask;
+static struct timespec dev_usb_time;
+static uint32_t dev_usb_asked;
+static void dev_usb_show(bool charger);
+
 static void update_device_wifi(void)
 {
 	char ssid[128], ip[64], ap_ssid[64], ap_pass[32], out[300];
@@ -4714,6 +4774,34 @@ static void update_device_wifi(void)
 	set_text_if(dev_wifi_text, out);
 }
 
+/* What the USB port does, from clock-usb: mode= what's chosen, state= what it does */
+static void update_device_usb(void)
+{
+	char mode[16], state[16];
+	const char *say;
+
+	/* just chosen here: what's shown stays until clock-usb has written its answer */
+	if (file_changed(usb_file, &dev_usb_time))
+		dev_usb_asked = 0;
+	else if (dev_usb_asked && tick_ms() - dev_usb_asked < 3000)
+		return;
+	kv_get(usb_file, "mode", mode, sizeof(mode));
+	kv_get(usb_file, "state", state, sizeof(state));
+	lv_obj_set_hidden(dev_usb, !*state);
+	if (!strcmp(state, "charger"))
+		say = "Donne du courant à un téléphone. Jamais d'ordinateur dessus !";
+	else if (!strcmp(state, "wait"))
+		say = "Débranche l'ordinateur, puis redémarre l'horloge.";
+	else if (!strcmp(state, "starting"))
+		say = "Vérification : pas d'ordinateur branché ?";
+	else if (!strcmp(state, "failed"))
+		say = "Chargeur n'a pas marché : revenu à PC.";
+	else
+		say = "Pour relier l'horloge à un ordinateur";
+	set_text_if(dev_usb_text, say);
+	dev_usb_show(!strcmp(mode, "charger"));
+}
+
 static void update_device(lv_timer_t *t)
 {
 	char serial[64], ver[64], name[128], paired[8], code[16], msg[300], out[400], v[64];
@@ -4728,6 +4816,7 @@ static void update_device(lv_timer_t *t)
 	set_text_if(dev_serial, *serial ? serial : "…");
 	set_text_if(dev_version, *ver ? ver : "—");
 	update_device_wifi();
+	update_device_usb();
 
 	/* pairing */
 	kv_get(agent_pair_file, "state", dev_pair_state, sizeof(dev_pair_state));
@@ -4796,6 +4885,7 @@ static void update_device(lv_timer_t *t)
 /* leaving its page: the code to pair with goes too */
 static void dev_leave(void)
 {
+	lv_obj_set_hidden(dev_usb_ask, true);
 	if (!strcmp(dev_pair_state, "code") || !strcmp(dev_pair_state, "searching")) {
 		agent_run("pair", "cancel");
 		dev_pair_state[0] = 0;
@@ -5226,6 +5316,8 @@ static lv_obj_t *cc, *cc_card, *cc_bright, *cc_auto, *cc_vol, *cc_vol_icon, *cc_
 	*cc_status;
 static bool cc_auto_on = true;
 static int bright_prev;			/* the slider's last value, to tell a raise */
+static lv_obj_t *al_vol, *al_vol_icon, *al_vol_value;	/* the ringing alarm's bar */
+static lv_obj_t *st_vol, *st_vol_v;			/* Réglages' */
 static int cc_vol_sent = -1;
 static uint32_t cc_vol_at;
 static lv_timer_t *cc_vol_timer;
@@ -5368,10 +5460,30 @@ static void on_auto(lv_event_t *e)
 	}
 }
 
-static void set_volume_icon(int level)
+/* The one volume, on its three bars: the control centre's, Réglages' and the ringing alarm's */
+static void vol_bars(int level)
 {
-	set_icon_if(cc_vol_icon, icon_get(level == 0 ? IC_MUTE : level < VOLUME_MAX / 2 ?
-					  IC_VOLUME_LOW : IC_VOLUME, 34));
+	lv_obj_t *const bars[] = { cc_vol, al_vol, st_vol }, *const values[] = { cc_vol_value, al_vol_value, st_vol_v };
+	const void *ic = icon_get(level == 0 ? IC_MUTE : level < VOLUME_MAX / 2 ? IC_VOLUME_LOW : IC_VOLUME, 34);
+	char v[16];
+
+	snprintf(v, sizeof(v), "%d", level);
+	for (int i = 0; i < 3; i++) {
+		if (!bars[i])
+			continue;
+		lv_slider_set_value(bars[i], level, LV_ANIM_OFF);
+		set_text_if(values[i], v);
+	}
+	set_icon_if(cc_vol_icon, ic);
+	if (al_vol_icon)
+		set_icon_if(al_vol_icon, ic);
+}
+
+/* a finger is on one of them, or has just left it: what it sent may still be on its way */
+static bool vol_held(void)
+{
+	return (cc_vol && lv_slider_is_dragged(cc_vol)) || (al_vol && lv_slider_is_dragged(al_vol)) ||
+	       (st_vol && lv_slider_is_dragged(st_vol)) || (cc_vol_at && tick_ms() - cc_vol_at < 500);
 }
 
 static void send_volume(int level)
@@ -5390,23 +5502,15 @@ static void send_volume(int level)
 }
 
 /* while dragging, at most every 150 ms (each step goes over i2c); the last one on release */
-static void volume_moved(bool released)
+static void on_vol(lv_event_t *e)
 {
-	int level = lv_slider_get_value(cc_vol);
-	char v[16];
+	int level = lv_slider_get_value(lv_event_get_target_obj(e));
 
-	snprintf(v, sizeof(v), "%d", level);
-	set_text_if(cc_vol_value, v);
-	set_volume_icon(level);
-	if (released || tick_ms() - cc_vol_at >= 150)
+	vol_bars(level);
+	if (lv_event_get_code(e) == LV_EVENT_RELEASED || tick_ms() - cc_vol_at >= 150)
 		send_volume(level);
 	else
 		lv_timer_reset(cc_vol_timer), lv_timer_resume(cc_vol_timer);
-}
-
-static void on_vol(lv_event_t *e)
-{
-	volume_moved(lv_event_get_code(e) == LV_EVENT_RELEASED);
 }
 
 static void vol_catch_up(lv_timer_t *t)
@@ -5419,22 +5523,14 @@ static void load_volume(void)
 {
 	FILE *f = fopen(volume_file, "r");
 	int level = 50;
-	char v[16];
 
 	if (f) {
 		if (fscanf(f, "%d", &level) != 1)
 			level = 50;
 		fclose(f);
 	}
-	if (level < 0)
-		level = 0;
-	if (level > VOLUME_MAX)
-		level = VOLUME_MAX;
-	cc_vol_sent = level;
-	lv_slider_set_value(cc_vol, level, LV_ANIM_OFF);
-	snprintf(v, sizeof(v), "%d", level);
-	set_text_if(cc_vol_value, v);
-	set_volume_icon(level);
+	cc_vol_sent = LV_CLAMP(0, level, VOLUME_MAX);
+	vol_bars(cc_vol_sent);
 }
 
 /* Bluetooth and Wi-Fi, from clock-bt-trust's /run/clock/status */
@@ -5620,6 +5716,26 @@ static void create_cc(lv_obj_t *scr)
 	lv_timer_create(update_status, 2000, NULL);
 }
 
+/* the ringing alarm's bar, as wide as its buttons and between them and the time: big, for a hand
+ * that's barely awake */
+static void create_ring_volume(void)
+{
+	lv_obj_t *r = cc_row(alarm_panel);
+
+	lv_obj_set_pos(r, 48, 238);
+	lv_obj_set_width(r, SCREEN_W - 96);
+	al_vol_icon = icon(r, IC_VOLUME, 34, LV_OPA_COVER);
+	al_vol = cc_slider(r, 0, VOLUME_MAX, on_vol);
+	lv_obj_set_gesture_bubble(al_vol, false);	/* nor a swipe for what's under */
+	lv_obj_set_height(al_vol, 68);
+	lv_obj_set_style_radius(al_vol, 24, 0);
+	lv_obj_set_style_radius(al_vol, 24, LV_PART_INDICATOR);
+	al_vol_value = text(r, f_title, LV_OPA_COVER);
+	lv_obj_set_width(al_vol_value, 60);
+	lv_obj_set_style_text_align(al_vol_value, LV_TEXT_ALIGN_RIGHT, 0);
+	load_volume();
+}
+
 static void on_pill_tap(lv_event_t *e)
 {
 	(void)e;
@@ -5726,7 +5842,7 @@ static const struct {
 	uint32_t colour;
 } secs[N_SECS] = {
 	{ "Cadran", IC_FACE, 0xff9f0a }, { "Fond d'écran", IC_CLOUD_SUN, 0x32ade6 },
-	{ "Écran et son", IC_SUN, ST_BLUE }, { "Météo", IC_RAIN, 0x30b0c7 }, { "Matin", IC_SUNSET, 0xff6482 },
+	{ "Écran et son", IC_SUN, ST_BLUE }, { "Météo", IC_RAIN, 0x30b0c7 }, { "Réveil", IC_SUNSET, 0xff6482 },
 	{ "Nuit", IC_BED, 0x5e5ce6 }, { "Appareil", IC_DEVICE, 0x8e8e93 },
 };
 static lv_obj_t *st_pane[N_SECS], *st_title, *st_tile_v[N_SECS], *st_tile_pv;
@@ -5736,9 +5852,9 @@ struct seg {				/* a segmented control: its thumb glides to the one chosen */
 	lv_obj_t *b[3], *thumb;
 	int n, w, sel;
 };
-static struct seg seg_glass, seg_icons, seg_dawn, seg_light;
-static lv_obj_t *st_stars, *st_auto, *st_bright, *st_sky, *st_rain, *st_summary, *st_dawn, *st_night, *st_time_l[2],
-		*st_vol, *st_vol_v;
+static struct seg seg_glass, seg_icons, seg_dawn, seg_light, seg_usb;
+static lv_obj_t *st_snooze_v;
+static lv_obj_t *st_stars, *st_auto, *st_bright, *st_sky, *st_rain, *st_summary, *st_dawn, *st_night, *st_time_l[2];
 static int st_from = 22 * 60, st_to = 7 * 60;	/* the night's hours, kept while it's off */
 
 static const uint32_t colours[] = { 0, 0xffffff, 0xff453a, 0xff9f0a, 0xffd60a, 0x30d158, 0x64d2ff, 0x3d9bff,
@@ -6123,6 +6239,8 @@ static void st_fill(void)
 	for (i = N_DAWN - 1; i >= 0 && dawn_lengths[i] != dawn_len; i--)
 		;
 	seg_show(&seg_dawn, i);
+	snprintf(b, sizeof(b), "%d min", snooze_min);
+	set_text_if(st_snooze_v, b);
 	lv_obj_set_style_opa(lv_obj_get_parent(seg_dawn.b[0]), dawn_min > 0 ? LV_OPA_COVER : 110, 0);
 	if (ns_from != ns_to) {
 		st_from = ns_from;
@@ -6146,15 +6264,10 @@ static void st_fill(void)
 /* the two sliders follow the control centre's */
 static void st_levels(void)
 {
-	char v[16];
-
 	load_brightness();
 	show_auto();
 	load_volume();
 	lv_slider_set_value(st_bright, lv_slider_get_value(cc_bright), LV_ANIM_OFF);
-	lv_slider_set_value(st_vol, lv_slider_get_value(cc_vol), LV_ANIM_OFF);
-	snprintf(v, sizeof(v), "%d", (int)lv_slider_get_value(cc_vol));
-	set_text_if(st_vol_v, v);
 }
 
 static bool dev_shown(void)
@@ -6184,6 +6297,8 @@ static void settings_in(void)
 	char now[96];
 
 	load_alarms();
+	if (lv_timer_get_paused(snooze_timer))
+		load_snooze();
 	if (dawn_min > 0)
 		dawn_len = dawn_min;
 	st_levels();
@@ -6355,17 +6470,6 @@ static void on_st_auto(lv_event_t *e)
 		on_auto(e);
 }
 
-static void on_st_vol(lv_event_t *e)
-{
-	int level = lv_slider_get_value(st_vol);
-	char v[16];
-
-	lv_slider_set_value(cc_vol, level, LV_ANIM_OFF);
-	snprintf(v, sizeof(v), "%d", level);
-	set_text_if(st_vol_v, v);
-	volume_moved(lv_event_get_code(e) == LV_EVENT_RELEASED);
-}
-
 static void on_st_dawn(lv_event_t *e)
 {
 	(void)e;
@@ -6380,6 +6484,18 @@ static void on_st_dawn_len(lv_event_t *e)
 	dawn_min = dawn_len;		/* choosing a length turns it on */
 	save_dawn();
 	st_fill();
+}
+
+/* − and +: a step a tap, or one after the other while the finger stays; saved once it's over */
+static void on_st_snooze(lv_event_t *e)
+{
+	char b[32];
+
+	snooze_step(lv_event_get_user_data(e) != NULL);
+	snprintf(b, sizeof(b), "%d min", snooze_min);
+	set_text_if(st_snooze_v, b);
+	lv_timer_reset(snooze_timer);
+	lv_timer_resume(snooze_timer);
 }
 
 static void on_st_night(lv_event_t *e)
@@ -6548,31 +6664,55 @@ static void st_backs(lv_obj_t *pane)
 	}
 }
 
+/* − or + */
+static lv_obj_t *st_less_more(lv_obj_t *r, bool more)
+{
+	lv_obj_t *b = box(r), *l;
+
+	lv_obj_set_size(b, 72, 58);
+	lv_obj_set_style_radius(b, 18, 0);
+	lv_obj_set_style_bg_color(b, lv_color_hex(0x3a3a3c), 0);
+	lv_obj_set_style_bg_color(b, lv_color_hex(0x5a5a5e), LV_STATE_PRESSED);
+	lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+	lv_obj_set_clickable(b, true);
+	lv_obj_set_ext_click_area(b, 6);
+	l = text(b, f_title, LV_OPA_COVER);
+	lv_label_set_text(l, more ? "+" : "−");
+	lv_obj_align(l, LV_ALIGN_CENTER, 0, -2);
+	return b;
+}
+
+/* what's between them */
+static lv_obj_t *st_between(lv_obj_t *r, int w)
+{
+	lv_obj_t *l = text(r, ui_font(BOLD, 24), LV_OPA_COVER);
+
+	lv_obj_set_width(l, w);
+	lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+	return l;
+}
+
 /* one of the night's two hours: earlier, the hour, later */
 static void st_step(lv_obj_t *r, int which)
 {
-	lv_obj_t *b, *l;
+	lv_obj_add_event_cb(st_less_more(r, false), on_st_step, LV_EVENT_CLICKED, (void *)(intptr_t)which);
+	st_time_l[which] = st_between(r, 78);
+	lv_obj_add_event_cb(st_less_more(r, true), on_st_step, LV_EVENT_CLICKED, (void *)(intptr_t)(which | 2));
+}
 
-	for (int i = 0; i < 3; i++) {
-		if (i == 1) {
-			l = st_time_l[which] = text(r, ui_font(BOLD, 24), LV_OPA_COVER);
-			lv_obj_set_width(l, 78);
-			lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
-			continue;
-		}
-		b = box(r);
-		lv_obj_set_size(b, 72, 58);
-		lv_obj_set_style_radius(b, 18, 0);
-		lv_obj_set_style_bg_color(b, lv_color_hex(0x3a3a3c), 0);
-		lv_obj_set_style_bg_color(b, lv_color_hex(0x5a5a5e), LV_STATE_PRESSED);
-		lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
-		lv_obj_set_clickable(b, true);
-		lv_obj_set_ext_click_area(b, 6);
-		lv_obj_add_event_cb(b, on_st_step, LV_EVENT_CLICKED, (void *)(intptr_t)(which | (i ? 2 : 0)));
-		l = text(b, f_title, LV_OPA_COVER);
-		lv_label_set_text(l, i ? "+" : "−");
-		lv_obj_align(l, LV_ALIGN_CENTER, 0, -2);
+/* how long Répéter waits */
+static void st_snooze(lv_obj_t *r)
+{
+	for (int more = 0; more < 2; more++) {
+		lv_obj_t *b = st_less_more(r, more);
+
+		lv_obj_add_event_cb(b, on_st_snooze, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t)more);
+		lv_obj_add_event_cb(b, on_st_snooze, LV_EVENT_LONG_PRESSED_REPEAT, (void *)(intptr_t)more);
+		if (!more)
+			st_snooze_v = st_between(r, 90);
 	}
+	snooze_timer = lv_timer_create(save_snooze, 500, NULL);
+	lv_timer_pause(snooze_timer);
 }
 
 /* a row of the device's: its label, what it is, and a button */
@@ -6588,8 +6728,94 @@ static lv_obj_t *st_dev(lv_obj_t *card, const char *label, lv_obj_t **what)
 	return r;
 }
 
+/* ---- the USB port: for a computer, or to charge a phone ----
+ * As a charger it gives 5 V, as a computer's port does: one on the other can harm the computer's.
+ * So Chargeur is asked twice, and clock-usb doesn't switch when it sees a computer. */
+static void usb_command(const char *mode)
+{
+	dev_usb_asked = tick_ms();
+	if (fork() == 0) {
+		execl(USB_CTL, USB_CTL, mode, (char *)NULL);
+		_exit(127);
+	}
+}
+
+static void dev_usb_show(bool charger)
+{
+	seg_show(&seg_usb, charger);
+}
+
+static void on_st_usb(lv_event_t *e)
+{
+	bool charger = lv_event_get_user_data(e) != NULL;
+
+	if (charger == (seg_usb.sel == 1))
+		return;
+	if (charger) {
+		lv_obj_set_hidden(dev_usb_ask, false);
+		lv_obj_move_foreground(dev_usb_ask);
+		return;
+	}
+	dev_usb_show(false);
+	usb_command("pc");
+}
+
+/* the warning's two buttons */
+static void on_usb_answer(lv_event_t *e)
+{
+	lv_obj_set_hidden(dev_usb_ask, true);
+	if (!lv_event_get_user_data(e))
+		return;
+	dev_usb_show(true);
+	set_text_if(dev_usb_text, "Vérification : pas d'ordinateur branché ?");
+	usb_command("charger");
+}
+
+static void create_usb_ask(void)
+{
+	lv_obj_t *card, *l, *r, *b;
+
+	dev_usb_ask = box(st_sub);
+	lv_obj_set_size(dev_usb_ask, SCREEN_W, SCREEN_H);
+	lv_obj_set_style_bg_color(dev_usb_ask, lv_color_black(), 0);
+	lv_obj_set_style_bg_opa(dev_usb_ask, 170, 0);
+	lv_obj_set_clickable(dev_usb_ask, true);	/* nothing under it is touched */
+	lv_obj_set_gesture_bubble(dev_usb_ask, false);
+	lv_obj_set_hidden(dev_usb_ask, true);
+
+	card = box(dev_usb_ask);
+	lv_obj_set_size(card, 600, 316);
+	lv_obj_center(card);
+	lv_obj_set_style_radius(card, 32, 0);
+	lv_obj_set_style_bg_color(card, lv_color_hex(ST_FILL), 0);
+	lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+	lv_obj_set_style_pad_all(card, 26, 0);
+	l = text(card, f_title, LV_OPA_COVER);
+	lv_label_set_text(l, "Passer en chargeur ?");
+	l = text(card, ui_font(REGULAR, 22), 225);
+	lv_obj_set_pos(l, 0, 44);
+	lv_label_set_text(l, "Le port rechargera un téléphone.");
+	l = text(card, ui_font(BOLD, 22), LV_OPA_COVER);
+	lv_obj_set_style_text_color(l, lv_color_hex(ORANGE), 0);
+	lv_obj_set_pos(l, 0, 84);
+	lv_obj_set_width(l, 548);
+	lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
+	lv_label_set_text(l, "Ne branche jamais un ordinateur dessus, même éteint : ça pourrait abîmer son port.");
+	r = box(card);
+	lv_obj_set_size(r, 548, 76);
+	lv_obj_align(r, LV_ALIGN_BOTTOM_MID, 0, 0);
+	row_layout(r, LV_FLEX_ALIGN_SPACE_BETWEEN, 0);
+	for (int yes = 0; yes < 2; yes++) {
+		b = pill_button(r, yes ? "Passer en chargeur" : "Annuler", yes ? 316 : 216, 76, f_body_b, on_usb_answer,
+				(void *)(intptr_t)yes);
+		solid(b, yes ? ST_BLUE : 0x48484a, 0xffffff);
+		lv_obj_set_style_shadow_width(b, 0, 0);
+	}
+}
+
 static void st_device(lv_obj_t *pane)
 {
+	static const char *const ports[] = { "PC", "Chargeur" };
 	lv_obj_t *c = st_card(pane), *r;
 
 	/* the Wi-Fi: where it's connected, and the clock's own Wi-Fi to change it from a phone */
@@ -6601,6 +6827,12 @@ static void st_device(lv_obj_t *pane)
 	dev_pair_btn = st_button(r, "Associer", on_dev_pair);
 	r = st_dev(c, "Mises à jour", &dev_upd_text);
 	dev_upd_btn = st_button(r, "Rechercher", on_dev_update);
+
+	dev_usb = st_card(pane);
+	r = st_dev(dev_usb, "Port USB", &dev_usb_text);
+	seg_make(&seg_usb, r, ports, 2, 120, on_st_usb);
+	lv_obj_set_hidden(dev_usb, true);
+	create_usb_ask();
 
 	r = st_row(st_card(pane), "Version", NULL);
 	lv_obj_delete(lv_obj_get_child(r, 0));
@@ -6695,10 +6927,16 @@ static void create_settings_app(lv_obj_t *scr)
 	st_bright = st_slider(c, IC_SUN, 1, 100, on_st_bright);
 	st_auto = st_switch(st_row(c, "Luminosité automatique", "Selon la lumière de la pièce"), on_st_auto, NULL);
 	c = st_card(st_pane[SEC_SHOW]);
-	st_vol = st_slider(c, IC_VOLUME, 0, VOLUME_MAX, on_st_vol);
+	st_vol = st_slider(c, IC_VOLUME, 0, VOLUME_MAX, on_vol);
 	st_vol_v = text(lv_obj_get_parent(st_vol), ui_font(BOLD, 24), LV_OPA_COVER);
 	lv_obj_set_width(st_vol_v, 56);
 	lv_obj_set_style_text_align(st_vol_v, LV_TEXT_ALIGN_RIGHT, 0);
+	o = text(c, f_small, LV_OPA_COVER);
+	lv_obj_set_style_text_color(o, lv_color_hex(ST_GREY), 0);
+	lv_obj_set_style_margin_left(o, 26, 0);
+	lv_obj_set_style_margin_top(o, -6, 0);
+	lv_obj_set_style_margin_bottom(o, 16, 0);
+	lv_label_set_text(o, "Le même volume pour la musique et les réveils");
 
 	c = st_card(st_pane[SEC_WEATHER]);
 	st_sky = st_switch(st_row(c, "Fond animé", "Soleil, gouttes, neige… derrière les prévisions"), on_st_flag,
@@ -6715,6 +6953,7 @@ static void create_settings_app(lv_obj_t *scr)
 	r = st_row(c, "Bilan du matin", "La météo et la journée, après « Arrêter »");
 	st_button(r, "Voir", on_st_summary);
 	st_summary = st_switch(r, on_st_flag, &show_summary);
+	st_snooze(st_row(st_card(st_pane[SEC_MORNING]), "Répéter", "Le réveil sonne de nouveau après"));
 
 	c = st_card(st_pane[SEC_NIGHT]);
 	st_night = st_switch(st_row(c, "Écran de nuit", "Noir, avec seulement l'heure"), on_st_night, NULL);
@@ -6840,6 +7079,7 @@ static void init_paths(void)
 	snprintf(vigilance_file, sizeof(vigilance_file), "%s/vigilance", run);
 	snprintf(timer_file, sizeof(timer_file), "%s/timer", run);
 	snprintf(nap_file, sizeof(nap_file), "%s/nap", run);
+	snprintf(usb_file, sizeof(usb_file), "%s/usb", run);
 	snprintf(nightscreen_file, sizeof(nightscreen_file), "%s/nightscreen", run);
 	snprintf(wake_dir, sizeof(wake_dir), "/usr/local/share/clock/wake");
 #ifdef SIM
@@ -7529,6 +7769,12 @@ static void sim_motion(const char *name, void (*step)(void *, int32_t), int32_t 
 	       most, first, sim_flushed / 25.0 / (SCREEN_W * SCREEN_H));
 }
 
+static void sim_ring_volume(void *var, int32_t v)
+{
+	(void)var;
+	vol_bars(v);
+}
+
 static void sim_volume_y(void *var, int32_t y)
 {
 	(void)var;
@@ -7590,6 +7836,10 @@ static void sim_bench(void)
 	lv_anim_delete(vol_panel, NULL);
 	sim_motion("the volume", sim_volume_y, -80, VOL_Y);
 	vol_gone(NULL);
+	lv_obj_set_hidden(alarm_panel, false);
+	lv_obj_move_foreground(alarm_panel);
+	sim_motion("the ringing alarm's volume", sim_ring_volume, 100, 0);
+	lv_obj_set_hidden(alarm_panel, true);
 }
 
 /* Show SIM_VIEW, draw the screen and write it to SIM_OUT as a PPM */

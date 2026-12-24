@@ -64,7 +64,7 @@ clock() {
 	echo "12345.6 100.0" > "$c/proc/uptime"
 	echo 1920 > "$c/sys/class/graphics/fb0/stride"
 	head -c $((1920 * 800)) /dev/zero > "$c/dev/fb0"
-	for cmd in clock-alarm clock-volume; do
+	for cmd in clock-alarm clock-volume clock-usb; do
 		printf '#!/bin/sh\necho "%s $*" >> "%s/calls"\n' "$cmd" "$c" > "$c/usr/local/bin/$cmd"
 		chmod +x "$c/usr/local/bin/$cmd"
 	done
@@ -140,6 +140,28 @@ ag POST /brightness '{"value":"35"}' > /dev/null
 [ "$(cat "$T/c1/var/lib/clock/brightness")" = 35 ] || fail "brightness"
 ag POST /alarm/setting '{"key":"dawn","value":"30"}' > /dev/null
 grep -qx 'clock-alarm dawn 30' "$T/c1/calls" || fail "dawn"
+# how long Répéter waits
+ag GET /status | jq -e '.snooze == 9' > /dev/null || fail "Répéter's length, never chosen"
+echo snooze=20 >> "$T/c1/var/lib/clock/alarms"
+ag GET /status | jq -e '.snooze == 20' > /dev/null || fail "Répéter's length"
+ag POST /alarm/setting '{"key":"snooze","value":"15"}' > /dev/null
+grep -qx 'clock-alarm snooze-min 15' "$T/c1/calls" || fail "Répéter's length, chosen"
+for v in 0 61 abc -5 ''; do
+	[ "$(code POST /api/clocks/$S1/agent/alarm/setting "{\"key\":\"snooze\",\"value\":\"$v\"}")" = 400 ] ||
+		fail "Répéter's length: \"$v\" accepted"
+done
+# the USB port: started with the agent, then chosen
+grep -qx 'clock-usb boot' "$T/c1/calls" || fail "the USB port isn't started"
+ag GET /status | jq -e '.usb == null' > /dev/null || fail "a USB port that says nothing"
+printf 'mode=charger\nstate=wait\n' > "$T/c1/run/clock/usb"
+ag GET /status | jq -e '.usb == {mode: "charger", state: "wait"}' > /dev/null || fail "the USB port in the status"
+for m in charger pc; do
+	ag POST /usb "{\"mode\":\"$m\"}" | jq -e '.state == "wait"' > /dev/null || fail "the USB port: $m"
+	grep -qx "clock-usb $m" "$T/c1/calls" || fail "the USB port: $m isn't passed on"
+done
+for m in boot status '' 'charger; reboot'; do
+	[ "$(code POST /api/clocks/$S1/agent/usb "{\"mode\":\"$m\"}")" = 400 ] || fail "the USB port: \"$m\" accepted"
+done
 ag POST /notice '{"text":"Le dîner est prêt !","seconds":60}' > /dev/null
 grep -qx 'text=Le dîner est prêt !' "$T/c1/run/clock/notice" || fail "notice"
 ag POST /bluetooth '{"visible":false}' > /dev/null

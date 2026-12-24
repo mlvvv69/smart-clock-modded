@@ -22,7 +22,7 @@ part() {
 		echo "FAIL: neither node nor jsc here"
 	fi
 }
-PARTS="finger tabs faces orders night stars morning broken rain snow sunny storm"
+PARTS="finger tabs faces orders night stars morning volume settings broken rain snow sunny storm"
 for p in $PARTS; do part "$p" > "$T/$p.log" 2>&1 & done
 wait
 bad=0

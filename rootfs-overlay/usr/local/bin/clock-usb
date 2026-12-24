@@ -1,0 +1,113 @@
+#!/bin/sh
+# What the USB port at the back does: link the clock to a computer (its serial console and its
+# network, docs/05-usb-and-alpine.md), or give 5 V to charge a phone, as Lenovo's system did.
+#
+#   clock-usb pc | charger      chosen in Réglages or on the dashboard, and kept
+#   clock-usb boot              from clock-agent, as the clock starts
+#   clock-usb status            mode= what's chosen, state= what the port does:
+#     pc        a computer's link (so it is after a start, until charger is chosen)
+#     charger   5 V on the port
+#     starting  charger, but the clock has just started: a computer has WAIT_S to show up
+#     wait      charger, but a computer is or was plugged in: unplug it, then restart the clock
+#     failed    charger didn't work, or the clock went down with it: back to pc
+#
+# The kernel has no automatic switch (CONFIG_MTK_MUSB_SW_WITCH_MODE: its swmode file instead, that
+# initramfs/init sets to device), so somebody has to say. As a charger the clock gives 5 V on a line
+# where a computer gives its own, and one on the other can harm the computer's port. Hence pc unless
+# chosen, and never charger once a computer has been seen: this kernel keeps the port's state as
+# "configured" after an unplugging, so only a restart tells that it's gone. A computer that's off or
+# asleep isn't seen.
+#
+# The choice is in /var/lib/clock/usb, and the state in /run/clock/usb (for the face and the agent).
+R=${CLOCK_USB_ROOT:-}		# tests/test-usb.sh: every path under it
+RUN=$R/run/clock
+PUB=$RUN/usb
+SAVE=$R/var/lib/clock/usb
+TRYING=$SAVE.trying		# written as it switches, gone once the clock has survived it
+WAIT_S=${CLOCK_USB_WAIT_S:-45}
+TRY_S=${CLOCK_USB_TRY_S:-20}
+STEP_S=${CLOCK_USB_STEP_S:-1}
+
+chosen() { [ "$(cat $SAVE 2>/dev/null)" = charger ] && echo charger || echo pc; }
+keep() { echo $1 > $SAVE.tmp && mv $SAVE.tmp $SAVE; }
+state() { sed -n 's/^state=//p' $PUB 2>/dev/null; }
+say() { printf 'mode=%s\nstate=%s\n' $1 $2 > $PUB.tmp && mv $PUB.tmp $PUB; }
+switch() { find $R/sys/devices -name swmode 2>/dev/null | head -n 1; }
+lock() { exec 9> $RUN/usb.lock; flock 9; }
+
+# a computer is there, or was since the clock started
+computer() {
+	for d in $R/sys/class/udc/*; do
+		[ "$(cat $d/state)" = "not attached" ] || return 0
+		case "$(cat $d/current_speed 2>/dev/null)" in ''|UNKNOWN) ;; *) return 0 ;; esac
+	done
+	return 1
+}
+
+failed() {
+	keep pc
+	say pc failed
+	echo "clock-usb: $1" >&2
+}
+
+charger() {
+	# as the clock starts, a computer that's plugged in takes a while to show up
+	while ! computer; do
+		up=$(sed 's/[. ].*//' $R/proc/uptime)
+		[ "${up:-0}" -lt $WAIT_S ] || break
+		say charger starting
+		sleep $STEP_S
+		[ "$(chosen)" = charger ] || return 0	# changed meanwhile
+	done
+	lock
+	[ "$(chosen)" = charger ] && [ "$(state)" != charger ] || return 0
+	sw=$(switch)
+	set -- $R/sys/class/udc/*
+	if [ -z "$sw" ] || [ ! -e "$1/state" ]; then
+		failed "no USB port to switch"
+		return 1
+	fi
+	if computer; then
+		say charger wait
+		return 0
+	fi
+	echo $$ > $TRYING
+	sync
+	if ! echo host > $sw; then
+		rm -f $TRYING
+		failed "the kernel refused"
+		return 1
+	fi
+	say charger charger
+	(
+		sleep $TRY_S
+		[ "$(cat $TRYING 2>/dev/null)" != $$ ] || rm -f $TRYING
+	) < /dev/null > /dev/null 2>&1 9>&- &
+}
+
+case "${1:-}" in
+status)	cat $PUB 2>/dev/null || printf 'mode=%s\nstate=pc\n' $(chosen) ; exit 0 ;;
+pc|charger|boot) mkdir -p $RUN ${SAVE%/*} ;;
+*)	echo "usage: clock-usb status | pc | charger | boot" >&2; exit 2 ;;
+esac
+
+case "$1" in
+pc)	keep pc
+	lock
+	# only from charger: the switch would cut a computer that's being used
+	[ "$(state)" != charger ] || echo device > $(switch)
+	rm -f $TRYING
+	say pc pc ;;
+charger) keep charger
+	say charger starting
+	charger ;;
+boot)	case "$(state)" in ''|starting) ;; *) exit 0 ;; esac	# only the agent has restarted
+	if [ -e $TRYING ]; then
+		rm -f $TRYING
+		failed "the clock went down as it switched to charger"
+	elif [ "$(chosen)" = charger ]; then
+		charger
+	else
+		say pc pc
+	fi ;;
+esac

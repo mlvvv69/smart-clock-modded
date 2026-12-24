@@ -185,6 +185,69 @@
       run(s, 11500);
       ok("a fast clock doesn't miss the alarm", has(s, "/run/clock/alarm", /^state=ringing$/m), s.read("/run/clock/alarm") + new Date(s.now()));
     },
+    async volume() {			// one volume: it rises with the alarm, until it's changed
+      const s = await open("2026-12-17T06:45:00"), vol = () => +(s.read("/run/clock/volume") || "-1");
+      run(s, 300);
+      ok("the volume at the start", vol() === 60, vol());
+      s.order("ring");
+      run(s, 400);
+      const low = vol();
+      ok("the alarm starts lower", low < 55 && low >= 0, low);
+      run(s, 5000);
+      ok("it rises", vol() > low, `${low} then ${vol()}`);
+      tap(s, 600, 400, 1500);
+      ok("Arrêter: the volume is back", vol() === 60, vol());
+      tap(s, 710, 50, 900);		// the summary's OK
+      s.order("ring");
+      run(s, 1200);
+      swipe(s, 560, 272, 243, 272);
+      const mine = vol();
+      ok("lowered while it rings", mine > 20 && mine < 30 && has(s, "/run/clock/alarm", /^state=ringing$/m), mine);
+      shot(s, "sonne-plus-bas");
+      run(s, 4000);
+      ok("it stays so", vol() === mine, vol());
+      tap(s, 250, 400);
+      ok("and after Répéter", vol() === mine && has(s, "/run/clock/alarm", /^state=snoozed$/m), vol());
+    },
+    async settings() {			// Répéter's length, and the USB port
+      const s = await open("2026-12-16T10:08:30"), usb = () => (s.read("/run/clock/usb") || "").trim().split("\n").join(" ");
+      run(s, 300);
+      ok("9 minutes at the start", has(s, "/var/lib/clock/alarms", /^snooze=9$/m), s.read("/var/lib/clock/alarms"));
+      tap(s, 400, 60);
+      tap(s, 717, 434, 900);
+      tap(s, 303, 295, 900);
+      tap(s, 722, 413, 300);
+      tap(s, 722, 413, 1200);
+      ok("Répéter: 12 minutes", has(s, "/var/lib/clock/alarms", /^snooze=12$/m), s.read("/var/lib/clock/alarms"));
+      shot(s, "repeter");
+      tap(s, 62, 44, 900);
+      s.order("ring");
+      run(s, 1200);
+      shot(s, "sonne-12-min");
+      const at = s.now() / 1000;
+      tap(s, 250, 400);
+      const left = +(/^snooze_until=(\d+)$/m.exec(s.read("/run/clock/alarm")) || [0, 0])[1] - at;
+      ok("it rings again after them", left > 715 && left < 725, left);
+      s.order("ring");
+      run(s, 1200);
+      tap(s, 600, 400, 1500);
+      tap(s, 710, 50, 900);		// the summary's OK
+      ok("the USB port: a computer's at the start", usb() === "mode=pc state=pc", usb());
+      tap(s, 400, 60);
+      tap(s, 717, 434, 900);
+      tap(s, 690, 295, 900);
+      const before = shot(s, "appareil");
+      tap(s, 694, 412, 900);
+      ok("Chargeur: asked first", usb() === "mode=pc state=pc" && differ(before, shot(s, "usb-question")) > 0.2, usb());
+      tap(s, 230, 332, 900);
+      ok("Annuler", usb() === "mode=pc state=pc" && differ(before, shot(s, "usb-annule")) < 0.02, usb());
+      tap(s, 694, 412, 900);
+      tap(s, 538, 332, 1500);
+      ok("a charger", usb() === "mode=charger state=charger", usb());
+      shot(s, "usb-chargeur");
+      tap(s, 574, 412, 1500);
+      ok("a computer's again", usb() === "mode=pc state=pc", usb());
+    },
     async broken() {			// what the page can say of a package it can't run
       const no = async (name, change, re) => {
         const f = new Map(files);

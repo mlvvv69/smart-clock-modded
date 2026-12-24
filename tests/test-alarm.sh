@@ -1,9 +1,9 @@
 #!/bin/sh
 # Host test for rootfs-overlay/usr/local/bin/clock-alarm: each alarm's own sound, the radios
 # and what happens when one doesn't play. Every path is under a temporary root
-# (CLOCK_ALARM_ROOT); wget, mpg123, aplay, killall, clock-volume and bt-media are fakes, so
-# nothing is heard and nothing goes on the network. Needs flock, pkill (procps) and jq.
-#   sh tests/test-alarm.sh
+# (CLOCK_ALARM_ROOT); wget, mpg123, aplay, killall, clock-volume and bt-media are fakes (the
+# second half has the real clock-volume, on a fake amp), so nothing is heard and nothing goes on the network. Needs flock, pkill (procps) and jq.
+#   sh tests/test-alarm.sh [sounds | volume]     (one half, or both)
 set -eu
 
 PROJ=$(cd "$(dirname "$0")/.." && pwd)
@@ -131,6 +131,11 @@ gone() {	# no fake left running but the ones named
 	! pgrep -f "$FAKE/(wget|mpg123|aplay)" >/dev/null
 }
 
+# the clock's player holds the speaker, or lets go of it
+hold() { mkdir -p "$T/proc/4242/fd"; ln -sf /dev/snd/pcmC0D0p "$T/proc/4242/fd/3"; }
+release() { rm -rf "$T/proc/4242"; }
+alog() { cat "$T/var/log/clock-alarm.log"; }
+
 # 0. Every function the script calls is defined (a call to a missing one only prints an error)
 for f in sound_device radio_ok radio_stream start_ramp warm_start warm_gate warm_ready warm_stop \
 	warm_due wake_list radio_url sound_ok alarm_sound next_time write_next silence preview log fresh \
@@ -138,6 +143,8 @@ for f in sound_device radio_ok radio_stream start_ramp warm_start warm_gate warm
 	grep -q "^$f() {" "$CA" || fail "function $f missing"
 done
 ok "functions"
+
+if [ "${1:-sounds}" = sounds ]; then
 
 # 1. Each alarm keeps its own sound; set with a sound, and sound N
 ca set 1 on 07:00 Weekdays radio:good || fail "set with a radio"
@@ -377,9 +384,6 @@ sed -i '/^media=/d; /^sound=/d' "$T/var/lib/clock/alarms"
 echo 'media=deezer://playlist/1' >> "$T/var/lib/clock/alarms"
 ca sound 1 music
 echo '{"entity_id":"media_player.smart_clock","state":"playing"}' > "$T/player.json"
-hold() { mkdir -p "$T/proc/4242/fd"; ln -sf /dev/snd/pcmC0D0p "$T/proc/4242/fd/3"; }
-release() { rm -rf "$T/proc/4242"; }
-alog() { cat "$T/var/log/clock-alarm.log"; }
 
 #   a) heard: the music, the amp's volume raised with it, no wake sound
 hold
@@ -557,7 +561,177 @@ for v in 90:90 60:60 30:50; do
 	gone || fail "still running"
 done
 rm -f "$T/vol"
-grep -q "\[ \$v -ge \$target \] && break" "$CA" || fail "the ramp doesn't stop at the alarm's volume"
 ok "the alarm rings at the clock's volume (50 at least)"
+
+fi
+[ "${1:-volume}" = volume ] || { echo PASS; exit 0; }
+
+# 20. One volume, and it can be changed while the alarm rings: with the real clock-volume (its
+#     amp a fake) and keys.conf's own commands. The rise is hurried: 30 steps in 6 s
+B=$T/usr/local/bin
+printf '#!/bin/sh\necho "i2ctransfer $*" >> "%s/log"\n' "$T" > "$FAKE/i2ctransfer"
+cat > "$B/clock-volume" <<EOF
+#!/bin/sh
+CLOCK_VOLUME_ROOT=$T exec sh "$PROJ/rootfs-overlay/usr/local/bin/clock-volume" "\$@"
+EOF
+cat > "$B/clock-alarm" <<EOF
+#!/bin/sh
+CLOCK_ALARM_ROOT=$T exec sh "$CA" "\$@"
+EOF
+chmod +x "$FAKE/i2ctransfer" "$B/clock-volume" "$B/clock-alarm"
+cv() { PATH=$FAKE:$PATH "$B/clock-volume" "$@" > /dev/null; }
+level() { cat "$T/run/clock/volume"; }
+fast() { CLOCK_ALARM_ROOT=$T CLOCK_ALARM_RAMP_S=6 PATH=$FAKE:$PATH sh "$CA" "$@"; }
+key() {	# VOLUP or VOLDOWN, pressed
+	PATH=$FAKE:$PATH sh -c "$(sed -n "s/^$1=\"\(.*\)\"$/\1/p" "$PROJ/rootfs-overlay/etc/clock/keys.conf" |
+		sed "s|/usr/local/bin|$B|g")" > /dev/null
+}
+rang() { [ "$(sed -n 's/^state=//p' "$T/run/clock/alarm")" = ringing ] || fail "$1: not ringing any more"; }
+ca sound 1 1-Calme
+
+#   a) left alone: from 50 up to the clock's 80, no higher, and still 80 afterwards
+cv set 80
+fast ring 1
+sleep 2
+v=$(level)
+[ "$v" -gt 50 ] && [ "$v" -lt 75 ] || fail "2 s into the rise: $v"
+sleep 7
+[ "$(level)" = 80 ] || fail "at the end of the rise: $(level)"
+ca stop
+[ "$(level)" = 80 ] || fail "left alone, the volume is $(level) afterwards"
+fast ring 1; sleep 2; ca stop
+[ "$(level)" = 80 ] || fail "stopped during the rise, the volume is $(level) afterwards"
+ok "the rise ends at the clock's volume, and leaves it as it was"
+
+#   b) lowered while it rises: it stays there, now and after Arrêter
+: > "$T/log"
+fast ring 1
+sleep 1
+cv set 35
+sleep 4
+rang "lowered"
+[ "$(level)" = 35 ] || fail "lowered to 35 while ringing, it's $(level) 4 s later"
+grep -q 'aplay .*wake/' "$T/log" || fail "no sound any more"
+ca stop
+[ "$(level)" = 35 ] || fail "after Arrêter the volume chosen is lost: $(level)"
+[ ! -e "$T/run/clock/alarm.volume" ] || fail "a volume to put back is left"
+#      the same level as the rise has just then is a choice too
+cv set 80
+fast ring 1
+sleep 1
+v=$(level); cv set "$v"
+sleep 3
+[ "$(level)" = "$v" ] || fail "set to $v while ringing, it's $(level) 3 s later"
+ca stop
+#      once it's at the top, and with Répéter
+cv set 60
+fast ring 1
+sleep 8
+cv set 40
+sleep 1
+ca snooze
+[ "$(level)" = 40 ] || fail "after Répéter the volume chosen is lost: $(level)"
+ca stop
+ok "lowered while it rings: it stays"
+
+#   c) the clock's buttons do it, and only that: the alarm still rings
+cv set 80
+fast ring 1
+sleep 1
+key VOLDOWN; v=$(level)
+key VOLDOWN
+[ "$(level)" = $((v - 5)) ] || fail "the − button: $v then $(level)"
+key VOLUP; key VOLUP
+[ "$(level)" = $((v + 5)) ] || fail "the + button: $(level) instead of $((v + 5))"
+sleep 3
+[ "$(level)" = $((v + 5)) ] || fail "the rise goes on after the buttons: $(level)"
+rang "the buttons"
+for k in BOTH DOUBLE_TAP; do
+	sed -n "s/^$k=//p" "$PROJ/rootfs-overlay/etc/clock/keys.conf" | grep -q 'clock-alarm busy ||' || fail "$k while ringing"
+done
+ca stop
+ok "the volume buttons work while it rings"
+
+#   d) the timer's end while the alarm rings changes nothing; alone, it's at 60 at least, and
+#      a volume chosen meanwhile stays
+cv set 30
+ca timer start 1
+sleep 3
+[ "$(level)" = 60 ] || fail "the timer rings at $(level)"
+fast ring 1
+sleep 1
+v=$(level)
+ca timer stop
+sleep 0.2
+[ "$(level)" -ge "$v" ] || fail "the timer's end lowers the alarm: $v then $(level)"
+sleep 7
+[ "$(level)" = 60 ] || fail "the rise stopped at $(level) with the timer"
+ca stop
+[ "$(level)" = 30 ] || fail "the volume from before the timer is lost: $(level)"
+cv set 80
+fast ring 1
+sleep 1
+cv set 20
+ca timer start 1
+sleep 3
+[ "$(level)" = 20 ] || fail "the timer's end raises the alarm to $(level)"
+ca timer stop; ca stop
+[ "$(level)" = 20 ] || fail "after both, $(level)"
+ca timer start 1
+sleep 3
+cv set 45
+ca timer stop
+[ "$(level)" = 45 ] || fail "chosen while the timer rang, lost: $(level)"
+ok "the timer and the alarm keep to the one volume"
+
+#   e) Deezer: the player's own rise stops too
+printf 'HA_URL=http://ha.test:8123\nHA_TOKEN=test\nHA_PLAYER=media_player.smart_clock\n' > "$T/etc/clock/ha.conf"
+echo 'media=deezer://playlist/1' >> "$T/var/lib/clock/alarms"
+echo '{"entity_id":"media_player.smart_clock","state":"playing"}' > "$T/player.json"
+ca sound 1 music
+hold
+cv set 80
+sleep 1
+fast ring 1
+sleep 3
+grep -q 'volume_set' "$T/log" || fail "the player's volume doesn't rise"
+cv set 35
+sleep 1
+: > "$T/log"
+sleep 2
+grep -q 'volume_set' "$T/log" && fail "the player's rise goes on: $(cat "$T/log")"
+[ "$(level)" = 35 ] || fail "Deezer lowered to 35, it's $(level)"
+ca stop
+[ "$(level)" = 35 ] || fail "Deezer, after Arrêter: $(level)"
+release
+: > "$T/etc/clock/ha.conf"
+ca sound 1 1-Calme
+gone || fail "still running"
+ok "Deezer's volume too"
+
+# 21. How long Répéter waits: 9 minutes until chosen, then the choice, which the sync keeps
+waits() {	# minutes, what
+	ca ring 1; sleep 0.3; ca snooze || fail "$2: snooze"
+	s=$(($(sed -n 's/^snooze_until=//p' "$T/run/clock/alarm") - $(date +%s)))
+	[ $s -le $(($1 * 60)) ] && [ $s -ge $(($1 * 60 - 2)) ] || fail "$2: Répéter waits $s s, not $1 min"
+	ca stop
+}
+waits 9 "nothing chosen"
+ca snooze-min 20 || fail "snooze-min 20"
+[ "$(cfg snooze)" = 20 ] || fail "snooze= is '$(cfg snooze)'"
+waits 20 "20 minutes"
+for a in 0 61 100 -5 abc 5.5 '1 2' ''; do ca snooze-min "$a" 2>/dev/null && fail "snooze-min '$a' accepted"; done
+[ "$(cfg snooze)" = 20 ] || fail "a refused value was kept: $(cfg snooze)"
+ca snooze-min 1 && ca snooze-min 60 || fail "1 and 60 minutes"
+waits 60 "an hour"
+sed -i 's/^snooze=.*/snooze=nonsense/' "$T/var/lib/clock/alarms"
+waits 9 "a broken file"
+ca snooze-min 15
+echo '[]' > "$T/states.json"
+printf 'HA_URL=http://ha.test:8123\nHA_TOKEN=test\n' > "$T/etc/clock/ha.conf"
+CLOCK_ALARM_ROOT=$T PATH=$FAKE:$PATH timeout 3 sh "$CA" >/dev/null 2>&1 || true
+grep -q '^sound=' "$T/var/lib/clock/alarms" || fail "the sync didn't run: $(cat "$T/var/lib/clock/alarms")"
+[ "$(cfg snooze)" = 15 ] || fail "Home Assistant's sync lost it: $(cfg snooze)"
+ok "Répéter waits as long as chosen"
 
 echo PASS

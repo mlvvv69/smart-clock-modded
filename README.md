@@ -1,14 +1,12 @@
 <p align="center"><img src="docs/logo/logo-256.png" width="160" alt="Logo"></p>
 
-# 📰 NOUVEAU : LE JOURNAL DE 9H TOUJOURS PRÊT, MÊME SI INTERNET COUPE
+# 🔊 NOUVEAU : UN SEUL VOLUME POUR LA MUSIQUE ET LE RÉVEIL, À BAISSER PENDANT QU'IL SONNE
 
-# 🔄 Toutes les horloges à jour d'un seul bouton
+# ⏰ « Répéter » : de 1 à 60 minutes, au choix
 
-# 🏷️ Chaque horloge a son propre nom, en Bluetooth et en musique
+# 🔌 Port USB : PC, ou chargeur de téléphone
 
-# 🛠️ Corrigé : l'horloge redémarre toute seule après une mise à jour
-
-![Les réveils, chacun avec son son](docs/images/cadran-reveils.png)
+![Le réveil qui sonne, avec sa barre de volume](docs/images/cadran-sonnerie.png)
 
 ---
 
@@ -38,9 +36,11 @@ sans Internet, et un tableau de bord sur le serveur de la maison pour tout régl
 | **12 cadrans** | Liquide, Titan, Flottant, Aiguilles, Californie, Solaire, Anneaux, Modulaire, Calendrier, Monde, En lettres et Volets, chacun avec sa couleur au choix. |
 | **6 onglets** | Réveils, Horloge, Météo, Musique, Minuteur et Réglages, dans une barre de gros boutons en bas de l'écran. Sur l'horloge elle est cachée : on touche l'écran pour la faire venir. Ou on glisse vers la gauche et la droite, d'une page à l'autre. |
 | **Animations** | Les pages glissent et se posent, ce qu'on ouvre arrive par la droite, la bulle blanche des onglets s'étire d'un bouton à l'autre, le verre s'éclaire sous le doigt. Elles restent légères : si l'écran ne suivait plus, l'horloge les simplifie toute seule. |
-| **Réglages** | Sept grandes cases, qui disent chacune ce qui est choisi : cadran, fond d'écran, écran et son, météo, matin, nuit et appareil. 16 fonds d'écran dégradés, ou ta photo. Les choix sont gardés après une mise à jour. |
+| **Réglages** | Sept grandes cases, qui disent chacune ce qui est choisi : cadran, fond d'écran, écran et son, météo, réveil, nuit et appareil. 16 fonds d'écran dégradés, ou ta photo. Les choix sont gardés après une mise à jour. |
 | **Musique** | Le téléphone envoie sa musique en Bluetooth ; écran « en cours de lecture » teinté par la pochette. |
-| **Réveils** | Le premier onglet. Trois réveils, chacun avec son son : sonneries personnelles, Deezer, **le journal de 9h de France Inter** (téléchargé dès sa sortie, vers 9h13, et gardé sur l'horloge jusqu'au suivant) ou **une des 23 radios** (infos, rap, humour, chansons, hits, calme), volume qui monte jusqu'au volume de l'horloge (50 au minimum), sonneries en secours si la radio ne répond pas, **simulateur d'aube** (l'écran s'éclaire jusqu'à 30 min avant), Répéter / Arrêter à l'écran. |
+| **Réveils** | Le premier onglet. Trois réveils, chacun avec son son : sonneries personnelles, Deezer, **le journal de 9h de France Inter** (téléchargé dès sa sortie, vers 9h13, et gardé sur l'horloge jusqu'au suivant) ou **une des 23 radios** (infos, rap, humour, chansons, hits, calme), volume qui monte jusqu'au volume de l'horloge (50 au minimum), sonneries en secours si la radio ne répond pas, **simulateur d'aube** (l'écran s'éclaire jusqu'à 45 min avant), Répéter / Arrêter à l'écran. **Répéter** attend de 1 à 60 min, au choix (Réglages › Réveil). |
+| **Un seul volume** | Le même pour la musique et les réveils, sur une grande barre : dans le centre de contrôle, dans les réglages, et **pendant que le réveil sonne**, pour le baisser sans l'arrêter. Les boutons de l'horloge marchent aussi à ce moment-là. |
+| **Port USB** | Au choix (Réglages › Appareil) : **PC**, pour relier l'horloge à un ordinateur, ou **Chargeur**, pour recharger un téléphone. En Chargeur, il ne faut jamais y brancher un ordinateur, même éteint. Pas encore essayé sur une vraie horloge. |
 | **Écran de nuit** | De 22 h à 7 h : fond noir, l'heure seule, rétroéclairage au plus bas (un peu plus avec une lampe). Un toucher remet l'écran normal 1 min 30 ; l'aube et la sonnerie passent avant. |
 | **Ciel étoilé** | À la place du noir, si on le choisit (Réglages › Nuit) : le vrai ciel au-dessus de l'horloge, comme par une fenêtre. Étoiles, constellations, planètes et Lune, calculées par l'horloge elle-même, avec leur nom ; et la **Station spatiale** quand elle passe, avec sa trace et l'heure de son prochain passage visible. On glisse le doigt pour regarder ailleurs, on touche pour fermer. |
 | **Météo** | Open-Meteo, gratuit et sans compte, prévisions sur 5 jours ; sous les prévisions, **vigilance Météo-France** du département (via MeteoAlarm), **qualité de l'air, UV et pollens** du jour, chacun avec sa couleur ; un triangle jaune, orange ou rouge à côté de la météo quand une vigilance est en cours. **« Pluie dans 20 min »** sur l'accueil quand la pluie ou la neige approche (au quart d'heure près), et un **ciel animé** derrière les prévisions : soleil, gouttes, neige, brouillard, orage, étoiles ; il réagit au doigt. |
@@ -128,7 +128,7 @@ Terre. Les nuages, eux, ne sont pas montrés.
 | Les réveils | Régler un réveil |
 |---|---|
 | ![](docs/images/cadran-reveils.png) | ![](docs/images/cadran-edition.png) |
-| **Réglages › Matin : l'aube et le bilan** | **Ça sonne** |
+| **Réglages › Réveil : l'aube, le bilan et « Répéter »** | **Ça sonne** |
 | ![](docs/images/cadran-reglages-matin.png) | ![](docs/images/cadran-sonnerie.png) |
 | **Choisir le son : une radio** | **Les radios rap** |
 | ![](docs/images/cadran-son-radio.png) | ![](docs/images/cadran-son-rap.png) |
@@ -155,7 +155,7 @@ L'aube, 25 min, 10 min puis 1 min avant le réveil :
 | ![](docs/images/cadran-previsions.png) | ![](docs/images/cadran-centre.png) |
 | **Minuteur** | **Sieste** |
 | ![](docs/images/cadran-minuteur-en-cours.png) | ![](docs/images/cadran-sieste.png) |
-| **Volume** | **Réglages › Appareil : Wi-Fi, tableau de bord, mises à jour** |
+| **Volume** | **Réglages › Appareil : Wi-Fi, tableau de bord, mises à jour, port USB** |
 | ![](docs/images/cadran-volume.png) | ![](docs/images/cadran-appareil.png) |
 | **Écran de nuit (22 h – 7 h, luminosité au plus bas)** | **Mise à jour en cours** |
 | ![](docs/images/cadran-ecran-nuit.png) | ![](docs/images/cadran-mise-a-jour.png) |
@@ -210,8 +210,8 @@ Pas de câble : envoyer le paquet `smartclock-update-….tar.gz` du dossier [MAJ
 redémarre pas bien, l'ancienne version revient toute seule.
 
 Depuis une version d'avant, l'horloge peut rester bloquée à 100 % sur « Redémarrage de
-l'horloge » : la débrancher 10 secondes et la rebrancher. Ça n'arrive qu'une fois, cette mise à
-jour corrige le problème.
+l'horloge » : la débrancher 10 secondes et la rebrancher. Ça n'arrive qu'une fois, c'est corrigé
+depuis « Le journal de 9h toujours prêt ».
 
 ### Revenir à Android
 

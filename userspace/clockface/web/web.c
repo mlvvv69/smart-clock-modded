@@ -4,7 +4,7 @@
  * around it, on the clock, scripts write files in /run/clock and run commands. Here this file
  * plays them, with made-up weather and music: clock-alarm (alarms, snooze, timer, nap),
  * clock-volume, weather-poll, air-poll, bt-media, and what the Appareil page asks of
- * clock-agent. It's in the package with the face, so the two always go together.
+ * clock-agent and clock-usb (there's no port here: it only says what's chosen). It's in the package with the face, so the two always go together.
  *
  * The page (dashboard/cmd/smartclock-dashboard/web/sim.js) gives it the files of the package, the
  * time and a canvas. Between the two, kept as it is so any dashboard runs any package (new
@@ -173,11 +173,21 @@ __attribute__((format(printf, 2, 3))) static void put(const char *path, const ch
 /* ---- clock-volume ------------------------------------------------------------------------------ */
 
 static int volume = 60;
+static int volume_before = -1;		/* while an alarm makes it rise: put back after it */
 
-static void volume_set(int v)
+static void volume_put(int v)
 {
-	volume = v < 0 ? 0 : v > 100 ? 100 : v;
+	v = v < 0 ? 0 : v > 100 ? 100 : v;
+	if (v == volume && access(RUN "/volume", F_OK) == 0)
+		return;
+	volume = v;
 	put(RUN "/volume", "%d\n", volume);
+}
+
+static void volume_set(int v)		/* by hand: an alarm leaves it alone from there */
+{
+	volume_before = -1;
+	volume_put(v);
 }
 
 /* ---- clock-alarm: the alarms, the snooze, the nap and the timer ---------------------------------- */
@@ -193,7 +203,7 @@ static struct {
 	{ false, 6, 45, "Once", "" },
 };
 static char wake_all[112] = "all";
-static int dawn = 30;
+static int dawn = 30, snooze_min = 9;
 static enum { IDLE, RINGING, SNOOZED } ring_state;
 static int ring_n;				/* 0: the nap */
 static time_t snooze_until, nap_at, ringing_since;
@@ -212,7 +222,7 @@ static void save_alarms(void)
 		if (*alarms[i].sound)
 			n += snprintf(s + n, sizeof(s) - n, "wake%d=%s\n", i + 1, alarms[i].sound);
 	}
-	put(VAR "/alarms", "%sdawn=%d\nwake=%s\n", s, dawn, wake_all);
+	put(VAR "/alarms", "%sdawn=%d\nwake=%s\nsnooze=%d\n", s, dawn, wake_all, snooze_min);
 }
 
 static bool alarm_day(int i, int wday)
@@ -251,10 +261,29 @@ static void next_alarm(void)
 	put(RUN "/alarm-next", "%s\n", s);
 }
 
+/* clock-alarm's rise: from 30 under the clock's volume (50 at least) up to it in a minute, unless
+ * it's changed meanwhile */
+#define VOLUME_MIN	50
+#define START_BELOW	30
+#define RAMP_S		60
+
+static void ring_volume(time_t now)
+{
+	int target = volume_before > VOLUME_MIN ? volume_before : VOLUME_MIN;
+	long s = now - ringing_since;
+
+	if (ring_state == RINGING && volume_before >= 0)
+		volume_put(target - START_BELOW + (int)(START_BELOW * (s < 0 ? 0 : s > RAMP_S ? RAMP_S : s) / RAMP_S));
+}
+
 static void ring_put(int state, int n)
 {
 	static const char *const names[] = { "idle", "ringing", "snoozed" };
 
+	if (volume_before >= 0)
+		volume_set(volume_before);
+	if (state == RINGING)
+		volume_before = volume;
 	ring_state = state;
 	ring_n = n;
 	ringing_since = time(NULL);
@@ -262,6 +291,7 @@ static void ring_put(int state, int n)
 		put(RUN "/alarm", "state=%s\nalarm=%d\nsnooze_until=%lld\n", names[state], n, (long long)snooze_until);
 	else
 		put(RUN "/alarm", "state=%s\nalarm=%d\nsnooze_until=\n", names[state], n);
+	ring_volume(ringing_since);
 }
 
 static void nap_set(time_t at)
@@ -296,7 +326,7 @@ static void clock_alarm(int argc, const char **a)
 	if (!strcmp(a[1], "stop")) {
 		ring_put(IDLE, 0);
 	} else if (!strcmp(a[1], "snooze")) {
-		snooze_until = now + 540;
+		snooze_until = now + snooze_min * 60;
 		ring_put(SNOOZED, ring_n);
 	} else if (!strcmp(a[1], "set") && argc >= 6 && n >= 1 && n <= N_ALARMS) {
 		n--;
@@ -318,6 +348,9 @@ static void clock_alarm(int argc, const char **a)
 		save_alarms();
 	} else if (!strcmp(a[1], "dawn") && argc > 2) {
 		dawn = n;
+		save_alarms();
+	} else if (!strcmp(a[1], "snooze-min") && n >= 1 && n <= 60) {
+		snooze_min = n;
 		save_alarms();
 	} else if (!strcmp(a[1], "nap") && argc > 2) {
 		nap_set(n ? now + n * 60 : 0);
@@ -381,6 +414,7 @@ static void alarm_tick(time_t now, bool jumped)
 		ring_put(RINGING, ring_n);
 	else if (ring_state == RINGING && now - ringing_since >= 1800)
 		ring_put(IDLE, 0);
+	ring_volume(now);
 	if (timer_state == T_RUNNING && now >= timer_end) {
 		timer_put(T_RINGING);
 		timer_end = now;
@@ -557,6 +591,14 @@ static void bt_media(const char *cmd)
 	}
 }
 
+/* ---- clock-usb: what's chosen, and no computer in sight ------------------------------------------------ */
+
+static void usb_set(const char *mode)
+{
+	if (!strcmp(mode, "pc") || !strcmp(mode, "charger"))
+		put(RUN "/usb", "mode=%s\nstate=%s\n", mode, mode);
+}
+
 /* ---- what the face runs ------------------------------------------------------------------------------ */
 
 int web_exec(const char *path, const char *arg0, ...)
@@ -574,6 +616,8 @@ int web_exec(const char *path, const char *arg0, ...)
 		clock_alarm(n, a);
 	else if (!strcmp(name, "clock-volume") && n > 2 && !strcmp(a[1], "set"))
 		volume_set(atoi(a[2]));
+	else if (!strcmp(name, "clock-usb") && n > 1)
+		usb_set(a[1]);
 	else if (!strcmp(name, "bt-media") && n > 1)
 		bt_media(a[1]);
 	else if (!strcmp(name, "clock-agent") && n > 1 && !strcmp(a[1], "pair"))
@@ -685,6 +729,7 @@ EXPORT("sim_start") int sim_start(void)
 	next_alarm();
 	ring_put(IDLE, 0);
 	volume_set(volume);
+	usb_set("pc");
 	scene_from = time(NULL);
 	weather_write(scene_from);
 	music_put();

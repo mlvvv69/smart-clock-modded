@@ -11,7 +11,10 @@
 #   clock-alarm              run (from inittab): sync once a minute, ring when due
 #   clock-alarm snooze|stop  (the clock face's Répéter / Arrêter)
 #   clock-alarm busy         exit 0 while ringing (doing nothing), else 1: for keys.conf, so
-#                            the buttons can't snooze or stop it, only the screen can
+#                            the buttons can't snooze or stop it, only the screen can (they
+#                            still change the volume)
+#   clock-alarm snooze-min MIN
+#                            how long Répéter waits, 1 to 60 minutes (snooze=); 9 until chosen
 #   clock-alarm ring [N]     ring now, to try it out
 #   clock-alarm sound N SOUND
 #                            alarm N's own sound (SOUND below), kept on the clock (wakeN=)
@@ -55,8 +58,9 @@
 # sound, starting 15 dB under the clock's volume (clock-volume: the control centre's slider;
 # never under VOLUME_MIN for an alarm) and fading up to it over RAMP_S: the wake sounds (WAKE, chosen with "wake"), looped until Arrêter, else a
 # built-in sound; or the music through Music Assistant (the Chime
-# if it doesn't start). Snooze is 9 minutes; ringing stops by itself after 30. The volume is put
-# back afterwards. Home Assistant gets smart_clock_alarm events (state: ringing, snoozed,
+# if it doesn't start). Ringing stops by itself after 30 minutes. The volume is put back
+# afterwards, unless it was changed while ringing (the screen's bar, the buttons, the
+# dashboard): it then stops rising, and stays as chosen. Home Assistant gets smart_clock_alarm events (state: ringing, snoozed,
 # stopped). State for the clock face: /run/clock/alarm (state, alarm, snooze_until) and
 # /run/clock/alarm-next (the next alarm: "day HH:MM", or empty).
 R=${CLOCK_ALARM_ROOT:-}			# tests/test-alarm.sh: every path under it
@@ -97,10 +101,10 @@ TIMER=$RUN/timer			# the timer, for the clock face
 TIMER_PID=$RUN/timer.pid		# its sleeper, then its bell
 TIMER_RING_S=120
 NAP=$RUN/nap				# the nap's alarm, seconds since 1970
-SNOOZE_S=540
+SNOOZE_MIN=9		# how long Répéter waits, until chosen (snooze=, in the cache)
 RING_MAX_S=1800
 # Volumes are clock-volume's 0-100: 100 = 0 dB, 0.5 dB a step, so 50 is already -25 dB.
-RAMP_S=60	# from the start to the alarm's volume
+RAMP_S=${CLOCK_ALARM_RAMP_S:-60}	# from the start to the alarm's volume
 START_BELOW=30	# the ramp starts 15 dB under the alarm's volume, and climbs 0.5 dB at a time,
 VOLUME_DEFAULT=85
 VOLUME_MIN=50	# the alarm's volume is the clock's, but never under -25 dB: a volume turned
@@ -156,7 +160,7 @@ sync() {
 		  "media_type=\($s["input_select.smart_clock_alarm_media_type"] // "playlist")",
 		  "volume=\($s["input_number.smart_clock_alarm_volume"] // "85" | tonumber? // 85 | floor)"
 	' > $CACHE.tmp 2>/dev/null && [ -s $CACHE.tmp ] || return 1
-	grep -E '^(dawn|wake[0-9]*)=' $CACHE >> $CACHE.tmp 2>/dev/null	# the clock's own settings
+	grep -E '^(dawn|snooze|wake[0-9]*)=' $CACHE >> $CACHE.tmp 2>/dev/null	# the clock's own settings
 	mv $CACHE.tmp $CACHE
 }
 
@@ -245,6 +249,12 @@ set_alarm() {	# alarm on|off [HH:MM days [sound]]
 	return 0
 }
 
+# how long Répéter waits, in minutes
+snooze_min() {
+	m=$(cfg snooze)
+	case "$m" in [1-9]|[1-5][0-9]|60) echo $m ;; *) echo $SNOOZE_MIN ;; esac
+}
+
 locked() { ( flock 9; "$@" ) 9>$LOCK; }
 
 # Does alarm "on HH:MM days" ring on weekday $2 (1 = Monday) at time $3 (HH:MM)?
@@ -318,7 +328,9 @@ ring() {	# alarm
 	start=$((target - START_BELOW))
 	# one volume step (0.5 dB, the amp's smallest) every $tick seconds: a smooth rise
 	tick=$(LC_ALL=C awk -v n=$((target - start)) -v t=$RAMP_S 'BEGIN { printf "%.2f", (n > 0 ? t / n : t) }')
-	$BIN/clock-volume get > $RUN/alarm.volume	# restored afterwards
+	# put back afterwards; the timer ringing has raised it: the level from before that
+	v=$(cat $RUN/timer.volume 2>/dev/null)
+	echo ${v:-$($BIN/clock-volume get)} > $RUN/alarm.volume
 	set_state ringing $alarm
 	ha_event ringing $alarm
 	# Pause (not stop) whatever is playing: stopping would end a Spotify Connect session
@@ -372,6 +384,7 @@ ring() {	# alarm
 				v=$start
 				while [ $v -lt $target ]; do
 					sleep $tick
+					rising || break
 					v=$((v + 1))
 					player_volume $v
 					$BIN/clock-volume player $v >/dev/null 2>&1
@@ -457,11 +470,15 @@ play() {
 	aplay -q -D "$DEV" "$1"
 }
 
-# The volume, from $start up to $target (the alarm's) over RAMP_S, beside the sound (in the ringing subshell)
+# Nobody has changed the volume since the alarm began (clock-volume takes the file away)
+rising() { [ -e $RUN/alarm.volume ]; }
+
+# The volume, from $start up to $target (the alarm's) over RAMP_S, beside the sound (in the
+# ringing subshell); it stops where somebody sets it
 start_ramp() {
 	(
 		v=$start
-		while :; do
+		while rising; do
 			$BIN/clock-volume player $v >/dev/null
 			[ $v -ge $target ] && break
 			sleep $tick
@@ -726,7 +743,8 @@ silence() {
 			>/dev/null 2>&1
 	fi
 	rm -f $STARTED_MUSIC
-	v=$(cat $RUN/alarm.volume 2>/dev/null)
+	v=$(cat $RUN/alarm.volume 2>/dev/null)	# gone if it was changed meanwhile: it stays
+	rm -f $RUN/alarm.volume
 	case "$v" in ''|*[!0-9]*) ;; *) $BIN/clock-volume set $v >/dev/null ;; esac
 }
 
@@ -778,10 +796,12 @@ timer_kill() {
 	rm -f $TIMER_PID
 }
 
-# the volume back, the timer gone
+# the volume back (unless it was changed meanwhile, or an alarm has it: it puts it back), the
+# timer gone
 timer_done() {
 	v=$(cat $RUN/timer.volume 2>/dev/null)
 	rm -f $RUN/timer.volume $TIMER
+	[ "$(get_state state)" != ringing ] || return 0
 	case "$v" in ''|*[!0-9]*) ;; *) $BIN/clock-volume set $v >/dev/null 2>&1 ;; esac
 }
 
@@ -793,7 +813,10 @@ timer_ring() {
 	v=$($BIN/clock-volume get 2>/dev/null)
 	case "$v" in
 	''|*[!0-9]*) ;;
-	*) if [ $v -lt 60 ]; then echo $v > $RUN/timer.volume; $BIN/clock-volume set 60 >/dev/null 2>&1; fi ;;
+	*) if [ $v -lt 60 ] && [ "$(get_state state)" != ringing ]; then
+		$BIN/clock-volume set 60 >/dev/null 2>&1
+		echo $v > $RUN/timer.volume
+	   fi ;;
 	esac
 	sound_device
 	t0=$(date +%s)
@@ -890,6 +913,10 @@ dawn)
 	case "${2:-}" in [0-9]|[0-9][0-9]) ;; *) echo "usage: clock-alarm dawn MINUTES" >&2; exit 2 ;; esac
 	locked setting dawn "$2"
 	exit 0 ;;
+snooze-min)
+	case "${2:-}" in [1-9]|[1-5][0-9]|60) ;; *) echo "usage: clock-alarm snooze-min 1-60" >&2; exit 2 ;; esac
+	locked setting snooze "$2"
+	exit 0 ;;
 preview)
 	preview "${2:-all}"
 	exit 0 ;;
@@ -897,8 +924,9 @@ snooze)
 	[ "$(get_state state)" = ringing ] || exit 1
 	alarm=$(get_state alarm)
 	silence
-	log "réveil $alarm : Répéter"
-	set_state snoozed $alarm $(( $(date +%s) + SNOOZE_S ))
+	min=$(snooze_min)
+	log "réveil $alarm : Répéter dans $min min"
+	set_state snoozed $alarm $(($(date +%s) + min * 60))
 	ha_event snoozed $alarm
 	exit 0 ;;
 stop)
@@ -919,7 +947,7 @@ set)
 	[ $? = 2 ] && { echo "usage: clock-alarm set N on|off [HH:MM DAYS [SOUND]]" >&2; exit 2; }
 	exit 0 ;;
 '') ;;
-*)	echo "usage: clock-alarm [snooze | stop | busy | ring [N] | timer ... | nap MINUTES|off | set N on|off [HH:MM DAYS [SOUND]] | sound N SOUND | wake SOUND | dawn MIN | preview SOUND|off]" >&2
+*)	echo "usage: clock-alarm [snooze | stop | busy | ring [N] | timer ... | nap MINUTES|off | set N on|off [HH:MM DAYS [SOUND]] | sound N SOUND | wake SOUND | dawn MIN | snooze-min MIN | preview SOUND|off]" >&2
 	exit 2 ;;
 esac
 

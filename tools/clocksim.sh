@@ -110,6 +110,8 @@ draw() {
 	printf 'ssid=Maison\nip=192.168.1.42\n' > "$d/wifi"
 	printf 'serial=HA1B2C3D\nversion=2026.12.15-2200\nname=Chambre\npaired=1\n' > "$d/agent"
 	printf 'bt=visible\nwifi=Maison\n' > "$d/status"
+	# what the USB port does: SIM_USB="mode=charger|state=wait"
+	printf '%s\n' "${SIM_USB:-mode=pc|state=pc}" | tr '|' '\n' > "$d/usb"
 	# SIM_UPDATE: the agent's update file, its lines joined with |
 	[ -z "${SIM_UPDATE:-}" ] || printf '%s\n' "$SIM_UPDATE" | tr '|' '\n' > "$d/agent-update"
 	if [ "$cover" != - ]; then
@@ -225,6 +227,9 @@ for v in cadrans fonds ecran meteo matin nuit appareil; do
 	SIM_CHOICES='face=verre' scenario reglages-$v 18:40 settings-$n -
 	n=$((n + 1))
 done
+SIM_USB='mode=charger|state=charger' scenario reglages-usb-chargeur 18:40 settings-6 -
+SIM_USB='mode=charger|state=wait' scenario reglages-usb-ordinateur 18:40 settings-6 -
+SIM_TOUCH=694,412 scenario reglages-usb-question 18:40 settings-6 -
 SIM_SCROLL=640 scenario reglages-cadrans-2 18:40 settings-0 -
 SIM_SCROLL=300 scenario reglages-fonds-2 18:40 settings-1 -
 

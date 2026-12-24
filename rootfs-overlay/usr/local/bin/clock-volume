@@ -12,15 +12,29 @@
 # after a local change, levels coming back from the player that differ are ignored, so a
 # held button doesn't bounce back to an echo of an earlier step.
 #
+# It's the one volume of the music and of the alarms (clock-alarm rises to it). While an alarm or
+# the timer rings, the level to put back afterwards is kept in alarm.volume or timer.volume: a
+# local change takes it away, so what's chosen then stays, and the alarm stops rising.
+#
 # The level is saved in /var/lib/clock/volume and published in /run/clock/volume (which the
 # clock face watches to show a volume bar).
 MAX=100
 STEP=5
 DEFAULT=60
-SAVE=/var/lib/clock/volume
-PUB=/run/clock/volume
-LOCAL=/run/clock/volume.local	# time of the last local change
-SEQ=/run/clock/volume.seq	# newest pending Home Assistant update
+R=${CLOCK_VOLUME_ROOT:-}	# tests/test-alarm.sh: every path under it
+RUN=$R/run/clock
+SAVE=$R/var/lib/clock/volume
+PUB=$RUN/volume
+LOCAL=$RUN/volume.local		# time of the last local change
+SEQ=$RUN/volume.seq		# newest pending Home Assistant update
+CONF=$R/etc/clock/ha.conf
+
+# one at a time: an alarm's rise and a finger on the bar don't write over each other
+if [ "${1:-get}" != get ]; then
+	mkdir -p ${SAVE%/*} $RUN
+	exec 9> $RUN/volume.lock
+	flock -w 2 9
+fi
 
 level=$(cat $SAVE 2>/dev/null)
 case "$level" in ''|*[!0-9]*) level=$DEFAULT ;; esac
@@ -44,6 +58,7 @@ restore) ;;
 esac
 [ $level -gt $MAX ] && level=$MAX
 [ $level -lt 0 ] && level=0
+[ $notify -eq 0 ] || rm -f $RUN/alarm.volume $RUN/timer.volume
 
 if [ $level -eq 0 ]; then
 	reg=0xff
@@ -53,7 +68,6 @@ fi
 # book 0, page 0, then the volume register
 i2ctransfer -y -f 2 w2@0x2c 0x00 0x00 w2@0x2c 0x7f 0x00 w2@0x2c 0x00 0x00 w2@0x2c 0x4c $reg || exit 1
 
-mkdir -p ${SAVE%/*} ${PUB%/*}
 echo $level > $SAVE
 echo $level > $PUB.tmp && mv $PUB.tmp $PUB
 echo $level
@@ -64,12 +78,12 @@ if [ $notify -eq 1 ]; then
 	(
 		sleep 0.5
 		[ "$(cat $SEQ 2>/dev/null)" = $$ ] || exit 0	# a newer change will send it
-		[ -r /etc/clock/ha.conf ] && . /etc/clock/ha.conf
+		[ -r $CONF ] && . $CONF
 		[ -n "${HA_URL:-}" ] && [ -n "${HA_TOKEN:-}" ] && [ -n "${HA_PLAYER:-}" ] || exit 0
 		v=$(cat $SAVE)
 		wget -q -T 3 -O /dev/null --header "Authorization: Bearer $HA_TOKEN" \
 			--header "Content-Type: application/json" \
 			--post-data "{\"entity_id\":\"$HA_PLAYER\",\"volume_level\":$((v / 100)).$(printf %02d $((v % 100)))}" \
 			"$HA_URL/api/services/media_player/volume_set"
-	) </dev/null >/dev/null 2>&1 &
+	) </dev/null >/dev/null 2>&1 9>&- &
 fi

@@ -75,6 +75,11 @@ volume (`0x4c`) as 0-100, Music Assistant's scale: 100 is 0 dB, each step down i
 saved across reboots (restored by `rcS` after `audio-init`) and published in
 `/run/clock/volume`; the clock face shows a volume bar for 2 seconds whenever that changes. `clock-volume up`, `down`, `set N` or `get`.
 
+It's the one volume of the music and of the alarms. `clock-alarm` rises to it (to 50 at least), after
+writing the level to put back in `/run/clock/alarm.volume`. A change by hand (`up`, `down`, `set`: the
+buttons, a bar, the dashboard, Music Assistant's slider aside) removes that file: the rise stops there,
+and nothing is put back afterwards.
+
 The buttons aren't input devices on this kernel; Android Things read them as GPIOs (the pins
 are in the stock app's resources: `VolumeUpGpio` GPIO42, `VolumeDownGpio` GPIO576,
 `MicGpio` GPIO23). [`userspace/clockkeys.c`](../userspace/clockkeys.c) watches them with
@@ -83,7 +88,8 @@ GPIO edge interrupts and runs a command per gesture from
 repeating while held), `BOTH`, `BOTH_LONG` (2 s), and `MIC_OFF`/`MIC_ON` for the switch on
 the back (also in `/run/clock/mic`). A press waits 150 ms for the other button, so pressing
 both doesn't change the volume. As set up: the buttons change the volume, both together
-play/pause, and while an alarm rings any press snoozes and holding both stops it.
+play/pause. While an alarm rings they still change its volume, and both together do nothing:
+only the screen snoozes or stops it.
 
 ## Taps on the case (accelerometer)
 
@@ -101,7 +107,7 @@ but timing it in `clockkeys` turned out more reliable.
 | `keys.conf` | Default |
 |---|---|
 | `TAP` | nothing |
-| `DOUBLE_TAP` | snooze a ringing alarm, otherwise light the screen up for 10 s |
+| `DOUBLE_TAP` | light the screen up for 10 s (nothing while an alarm rings) |
 | `TAP_THRESHOLD` | 10 (× 62.5 mg; 1–31, lower is more sensitive) |
 
 Lighting the screen up is `autobright`'s `SIGUSR1`: twice the current level and at least

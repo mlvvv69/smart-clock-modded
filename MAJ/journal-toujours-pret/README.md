@@ -1,3 +1,9 @@
+# ⚠️ IL Y A PLUS RÉCENT : [UN SEUL VOLUME, « RÉPÉTER » AU CHOIX ET LE PORT USB](../volume-repeter-usb/README.md)
+
+Prends plutôt celle-là : elle contient aussi tout ce qui est ici.
+
+---
+
 # 📰 LE JOURNAL DE 9H TOUJOURS PRÊT, MÊME SI INTERNET COUPE
 
 # ⏰ Des réveils plus sûrs : plus de long silence, et « Une fois » sonne vraiment une fois

@@ -3,8 +3,9 @@
 # opens over them and how one comes back; the settings (a face, a colour and the
 # switches are kept in the file "face"), the rain in the pill, and the morning's summary, which
 # opens when an alarm is stopped but not after a nap, nor when it's put on Répéter; the night
-# screen's sky, black without it; and the dashboard's choices, applied while it runs.
-# Its nine parts run at the same time, each in its own directory.
+# screen's sky, black without it; the volume's bar and Répéter's length while an alarm rings; the
+# USB port; and the dashboard's choices, applied while it runs.
+# Its eleven parts run at the same time, each in its own directory.
 #   BUILD=/path/to/build sh tests/test-face.sh       (LVGL in $BUILD/lvgl, as tools/clocksim.sh)
 set -eu
 
@@ -82,7 +83,7 @@ face home "$BAR $T3"; shows Prévisions "the weather's tab"
 face home "$BAR $T4"; shows "Smart Clock" "the music's tab"
 face home "$BAR $T5"; shows Démarrer "the timer's tab"
 face home "$BAR $T6"; shows "Fond d'écran" "the settings' tab"
-face home "$BAR $T6 $T2"; shows Couvert "back to the clock"; hides Matin "back to the clock"
+face home "$BAR $T6 $T2"; shows Couvert "back to the clock"; hides "Fond d'écran" "back to the clock"
 face home "$T6"; shows Couvert "a tap low on the clock isn't one on a bar that's away"
 face home "400,10>400,300 $T5"; shows Démarrer "the control centre, then a tab under it"
 # swipes: the page beside, in the bar's order, and none past the ends
@@ -204,6 +205,62 @@ hides Pluie "a summary without the weather"
 echo "ok: the morning's summary"
 }
 
+# ---- the volume, and how long Répéter waits ----
+volume() {
+ringing() { fresh; printf 'state=ringing\nalarm=1\nsnooze_until=\n' > "$T/run/alarm"; echo 60 > "$T/run/volume"; }
+ringing
+face home ""
+shows "Répéter · 9 min" "nothing chosen"
+shows "60$" "the volume while it rings"
+ringing; echo snooze=20 >> "$T/run/alarms"
+face home ""; shows "Répéter · 20 min" "20 minutes chosen"
+ringing; echo snooze=9999 >> "$T/run/alarms"
+face home ""; shows "Répéter · 9 min" "a made-up length"
+ringing
+face home "243,272"; shows "2[45]$" "a touch on the bar"; shows Répéter "it still rings"
+face home "560,272>243,272"; shows "2[45]$" "a finger along the bar"; shows Répéter "it still rings, after a slide"
+face home "560,272>60,272"; grep -qx "text: 0" "$T/texts" || fail "down to nothing: $(cat "$T/texts")"
+# the same in the control centre and in Réglages
+fresh; echo 60 > "$T/run/volume"
+face home "400,10>400,300 354,190"; shows "50$" "the control centre's"
+face settings-2 "390,347"; shows "50$" "Réglages'"
+# Répéter's length, a step at a time or held
+fresh
+face settings-4 ""; shows "9 min$" "Répéter in Réglages"
+face settings-4 "722,413"; shows "10 min$" "a minute more"
+face settings-4 "722,413 722,413"; shows "12 min$" "then by more"
+face settings-4 "526,413 526,413"; shows "7 min$" "less"
+echo snooze=60 >> "$T/run/alarms"
+face settings-4 "722,413"; shows "60 min$" "an hour at most"
+face settings-4 "526,413"; shows "45 min$" "from an hour"
+fresh; echo snooze=1 >> "$T/run/alarms"
+face settings-4 "526,413"; shows "1 min$" "a minute at least"
+fresh; echo snooze=13 >> "$T/run/alarms"	# not one of the steps
+face settings-4 "722,413"; shows "15 min$" "the step above"
+face settings-4 "526,413"; shows "12 min$" "the step under"
+fresh
+face settings-4 "722,413!"; hides "10 min$" "a finger that stays goes on"
+echo "ok: the volume while it rings, and Répéter's length"
+}
+
+# ---- the USB port ----
+usb() {
+at() { fresh; printf 'mode=%s\nstate=%s\n' "$1" "$2" > "$T/run/usb"; face settings-6 "${3:-}"; }
+fresh; face settings-6 ""
+hides "Port USB" "a clock that doesn't say what its port does"
+at pc pc; shows "Port USB" "the port"; shows "relier l'horloge à un ordinateur" "PC"
+at charger charger; shows "amais d.ordinateur" "charger"
+at charger wait; shows "Débranche l.ordinateur" "a computer is plugged in"
+at charger starting; shows "Vérification" "the clock is starting"
+at pc failed; shows "pas marché" "it didn't work"
+# Chargeur is asked twice, PC isn't
+at pc pc "694,412"; shows "Ne branche jamais un ordinateur" "the warning"
+at pc pc "694,412 262,332"; hides "Ne branche jamais" "Annuler"; shows "relier l'horloge à un ordinateur" "Annuler"
+at pc pc "694,412 538,332"; hides "Ne branche jamais" "yes"; shows "Vérification" "yes"
+at charger charger "574,412"; hides "Ne branche jamais" "PC, at once"
+echo "ok: the USB port"
+}
+
 # ---- the sky, on the night screen ----
 stars() {
 night() {	# "CHOICES" "TOUCHES" [time]: the night of 22 December, untouched
@@ -309,7 +366,7 @@ remote() {
 }
 
 ALL=$T
-for part in pill tabs ways motions settings broken summary stars remote; do
+for part in pill tabs ways motions settings broken summary volume usb stars remote; do
 	mkdir "$ALL/$part"
 	( T=$ALL/$part; trap - EXIT; "$part" ) &
 	jobs="${jobs:-} $!"

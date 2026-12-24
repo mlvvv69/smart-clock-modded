@@ -416,7 +416,8 @@ function tabAlarms(c, s) {
     <p class="muted small" style="padding: 0 20px 14px">Sans Internet, ou si la radio ne répond pas, les sonneries prennent le relais : le réveil sonne toujours.</p></div>
   <div class="panel"><div class="form">
     <span class="label">Simulateur d'aube</span><div><select id="dawn">${[[0, "Désactivé"], [15, "15 minutes avant"], [30, "30 minutes avant"], [45, "45 minutes avant"]].map(([k, l]) => `<option value="${k}" ${k === s.dawn ? "selected" : ""}>${l}</option>`).join("")}</select></div>
-    <span class="label">Sonnerie en cours</span><div><button id="stop">Arrêter</button></div>
+    ${s.snooze ? `<span class="label">« Répéter »</span><div><select id="snooze">${[...new Set([5, 9, 10, 15, 20, 30, 45, 60, s.snooze])].sort((a, b) => a - b).map((m) => `<option value="${m}" ${m === s.snooze ? "selected" : ""}>Sonne de nouveau après ${m} min</option>`).join("")}</select></div>` : ""}
+    <span class="label">Sonnerie en cours</span><div class="row"><button id="stop">Arrêter</button></div>
   </div></div>`;
   $$("tr[data-n]").forEach((row) => {
     const save = () => act(() => agent(c.serial, "POST", "/alarm", { n: +row.dataset.n, on: $(".on", row).checked, time: $(".time", row).value, days: $(".days", row).value, sound: $(".sound", row).value }), `Réveil ${row.dataset.n} enregistré`);
@@ -427,6 +428,7 @@ function tabAlarms(c, s) {
     $(".try", row).onclick = () => save().then(() => act(() => agent(c.serial, "POST", `/alarm/ring?n=${row.dataset.n}`), "L'horloge sonne")).catch(() => { });
   });
   $("#dawn").onchange = (e) => act(() => agent(c.serial, "POST", "/alarm/setting", { key: "dawn", value: e.target.value }), "Aube enregistrée");
+  if (s.snooze) $("#snooze").onchange = (e) => act(() => agent(c.serial, "POST", "/alarm/setting", { key: "snooze", value: e.target.value }), "« Répéter » enregistré");
   $("#stop").onclick = () => act(() => agent(c.serial, "POST", "/alarm/stop"), "Arrêtée");
 }
 
@@ -437,7 +439,7 @@ function tabScreen(c, s) {
     <div class="row"><input type="range" id="bright" min="1" max="100" value="${auto ? 50 : +s.brightness}" ${auto ? "disabled" : ""}><span id="bv" class="mono">${auto ? "" : s.brightness + " %"}</span>
       <label class="check"><input type="checkbox" id="auto" ${auto ? "checked" : ""}> Automatique</label></div>
     <span class="label">Volume</span>
-    <div class="row"><input type="range" id="vol" min="0" max="100" value="${s.volume}"><span id="vv" class="mono">${s.volume}</span></div>
+    <div class="row"><input type="range" id="vol" min="0" max="100" value="${s.volume}"><span id="vv" class="mono">${s.volume}</span><span class="muted">Musique et réveils</span></div>
     <span class="label">Bluetooth</span>
     <div class="row"><label class="check"><input type="checkbox" id="bt" ${s.bluetooth_visible ? "checked" : ""}> Visible par les téléphones</label><span class="muted">(${esc(btText(s.bluetooth))})</span></div>
   </div></div>`;
@@ -521,6 +523,7 @@ function tabSystem(c, s) {
       <span></span><div><button class="primary" id="save">Enregistrer</button></div>
     </div></div>
   <div class="panel" id="wifi"><h2>Wi-Fi</h2><p class="muted">${s ? "Chargement…" : "Horloge injoignable."}</p></div>
+  ${s && s.usb ? `<div class="panel" id="usb"></div>` : ""}
   <div class="panel"><h2>Redémarrage</h2>
     <div class="row"><button id="face" ${s ? "" : "disabled"}>Redémarrer le cadran</button><button id="reboot" ${s ? "" : "disabled"}>Redémarrer l'horloge</button></div>
     ${s && s.slot && s.slot !== "_a" ? `<p class="warn">Linux n'est pas le système de démarrage : un redémarrage relance Android.</p>` : ""}</div>
@@ -538,6 +541,32 @@ function tabSystem(c, s) {
   };
   $("#forget").onclick = () => confirm(`Dissocier « ${c.name} » ?`) && act(() => api("DELETE", `/api/clocks/${encodeURIComponent(c.serial)}`), "Dissociée").then(() => (location.hash = "#/"));
   if (s) wifiPanel(c);
+  if (s && s.usb) usbPanel(c, s.usb);
+}
+
+const USB_STATE = {
+  pc: "Le port relie l'horloge à un ordinateur.",
+  charger: "Le port donne du courant. N'y branche jamais un ordinateur.",
+  starting: "L'horloge vérifie qu'aucun ordinateur n'est branché…",
+  wait: "Un ordinateur est ou était branché : débranche-le, puis redémarre l'horloge.",
+  failed: "Le mode chargeur n'a pas marché : le port est revenu au mode PC.",
+};
+function usbPanel(c, u) {
+  const box = $("#usb");
+  if (!box) return; // another page meanwhile
+  box.innerHTML = `<h2>Port USB</h2>
+    <div class="row"><select id="usb-mode"><option value="pc">PC : relier un ordinateur</option><option value="charger" ${u.mode === "charger" ? "selected" : ""}>Chargeur : recharger un téléphone</option></select></div>
+    <p class="${["wait", "failed"].includes(u.state) ? "warn" : "muted"}">${esc(USB_STATE[u.state] || u.state)}</p>`;
+  $("#usb-mode").onchange = async (e) => {
+    const mode = e.target.value;
+    if (mode === "charger" && !confirm("Passer le port USB en chargeur ?\n\nNe branche jamais un ordinateur dessus, même éteint : ça pourrait abîmer son port.")) return usbPanel(c, u);
+    try {
+      usbPanel(c, (await act(() => agent(c.serial, "POST", "/usb", { mode }))) || u);
+    } catch { return usbPanel(c, u); }
+  };
+  if (u.state === "starting") setTimeout(async () => {
+    try { const n = await agent(c.serial, "GET", "/status"); if (box.isConnected && n.usb) usbPanel(c, n.usb); } catch { }
+  }, 5000);
 }
 
 const WIFI_CHANGE = { trying: "Essai en cours…", ok: "Connectée", failed: "Échec" };
