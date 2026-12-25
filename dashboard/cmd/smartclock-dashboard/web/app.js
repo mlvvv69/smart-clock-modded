@@ -57,13 +57,47 @@ const plural = (n, one, many) => `${n} ${n > 1 ? many : one}`;
 // the zone, clicking it and reaching it with the keyboard are the browser's own doing.
 const dropZone = (attrs) => `<label class="drop"><input type="file" ${attrs}><b>Dépose ton fichier ici</b><span class="muted small">ou clique pour le choisir</span></label>`;
 const zoneOf = (e) => e.target instanceof Element ? e.target.closest(".drop") : null;
-document.addEventListener("change", (e) => {
-  const z = zoneOf(e), f = z && e.target.files[0];
-  if (!z) return;
+function zoneSays(z, bold, text) { $("b", z).textContent = bold; $("span", z).textContent = text; }
+function zoneFile(z) {
+  const f = $("input", z).files[0];
   z.classList.toggle("full", !!f);
-  $("b", z).textContent = f ? f.name : "Dépose ton fichier ici";
-  $("span", z).textContent = f ? `${size(f.size)}, clique ou dépose pour en changer` : "ou clique pour le choisir";
-});
+  if (f) zoneSays(z, f.name, `${size(f.size)}, clique ou dépose pour en changer`);
+  else zoneSays(z, "Dépose ton fichier ici", "ou clique pour le choisir");
+}
+document.addEventListener("change", (e) => { const z = zoneOf(e); if (z) zoneFile(z); }, true);
+
+// Sends the file of a field, its zone filling up as it goes (which fetch can't tell), then
+// saying what the server does with it. Gives the server's answer.
+function upload(path, field, then = "Vérification…") {
+  const z = field.closest(".drop"), f = field.files[0], x = new XMLHttpRequest();
+  const sent = (n) => {
+    const p = Math.min(1, n / f.size || 0);
+    z.style.setProperty("--sent", p);
+    zoneSays(z, `${Math.floor(p * 100)} %`, `${size(n)} sur ${size(f.size)}`);
+  };
+  z.classList.add("sending");
+  field.disabled = true;
+  sent(0);
+  return new Promise((done, failed) => {
+    x.open("POST", path);
+    x.upload.onprogress = (e) => sent(Math.min(e.loaded, f.size));
+    x.upload.onload = () => { sent(f.size); z.classList.add("wait"); zoneSays(z, then, "Le fichier est arrivé."); };
+    x.onerror = () => failed(new Error("connexion coupée pendant l'envoi"));
+    x.onload = () => {
+      let r = {};
+      try { r = JSON.parse(x.responseText); } catch { }
+      if (x.status === 401) location.hash = "#/login";
+      if (x.status === 200) done(r);
+      else failed(new Error(r.error || x.statusText || "erreur du serveur"));
+    };
+    x.send(f);
+  }).finally(() => {
+    z.classList.remove("sending", "wait");
+    z.style.removeProperty("--sent");
+    field.disabled = false;
+    zoneFile(z);
+  });
+}
 for (const t of ["dragenter", "dragover", "dragleave", "drop"]) document.addEventListener(t, (e) => {
   const z = zoneOf(e);
   if (z) return z.classList.toggle("over", t === "dragenter" || t === "dragover");
@@ -80,6 +114,7 @@ const routes = [
   [/^#\/pair$/, pagePair],
   [/^#\/updates$/, pageUpdates],
   [/^#\/simulator(?:\/([^/]+))?$/, pageSim],
+  [/^#\/site$/, pageSite],
   [/^#\/settings$/, pageSettings],
   [/^#\/clock\/([^/]+)(?:\/(\w+))?$/, pageClock],
   [/^#?\/?$/, pageClocks],
@@ -94,7 +129,7 @@ async function route() {
   if (want && h !== want) { location.hash = want; return; }
   if (!want && (h === "#/login" || h === "#/setup")) { location.hash = "#/"; return; }
   $("#top").hidden = h === "#/login" || h === "#/setup";
-  const nav = h.startsWith("#/pair") ? "pair" : h.startsWith("#/updates") ? "updates" : h.startsWith("#/simulator") ? "simulator" : h.startsWith("#/settings") ? "settings" : "clocks";
+  const nav = h.startsWith("#/pair") ? "pair" : h.startsWith("#/updates") ? "updates" : h.startsWith("#/simulator") ? "simulator" : h.startsWith("#/site") ? "site" : h.startsWith("#/settings") ? "settings" : "clocks";
   $$("header nav a").forEach((a) => a.classList.toggle("on", a.dataset.nav === nav));
   for (const [re, fn] of routes) {
     const m = h.match(re);
@@ -494,19 +529,19 @@ function tabCustom(c, s) {
     const input = $(`[data-wall="${w}"]`), prev = $(`[data-prev="${w}"]`), send = $(`[data-send="${w}"]`);
     input.onchange = () => { const f = input.files[0]; if (!f) return; prev.src = URL.createObjectURL(f); prev.hidden = false; send.disabled = false; };
     send.onclick = async () => {
-      send.disabled = true; send.textContent = "Envoi…";
-      await act(() => api("POST", `/api/clocks/${encodeURIComponent(c.serial)}/wallpaper?which=${w}`, input.files[0]), "Fond envoyé").catch(() => { });
-      send.textContent = "Envoyer"; send.disabled = false;
+      send.disabled = true;
+      await act(() => upload(`/api/clocks/${encodeURIComponent(c.serial)}/wallpaper?which=${w}`, input, "L'horloge le reçoit…"), "Fond envoyé").catch(() => { });
+      send.disabled = false;
     };
   }
   $$("[data-del]").forEach((b) => (b.onclick = () => confirm(`Supprimer « ${b.dataset.del.replace(/^\d+-/, "")} » ?`) &&
     act(() => agent(c.serial, "DELETE", `/sounds?name=${encodeURIComponent(b.dataset.del)}`), "Sonnerie supprimée").then(() => pageClock(c.serial, "custom"))));
   $("#snd-up").onclick = async () => {
-    const f = $("#snd-file").files[0], name = $("#snd-name").value.trim() || (f && f.name.replace(/\.[^.]+$/, ""));
+    const field = $("#snd-file"), up = $("#snd-up"), f = field.files[0], name = $("#snd-name").value.trim() || (f && f.name.replace(/\.[^.]+$/, ""));
     if (!f) return toast("Choisis un fichier", true);
-    $("#snd-up").disabled = true; $("#snd-up").textContent = "Envoi…";
-    await act(() => api("POST", `/api/clocks/${encodeURIComponent(c.serial)}/sound?name=${encodeURIComponent(name)}`, f), "Sonnerie ajoutée").then(() => pageClock(c.serial, "custom")).catch(() => { });
-    $("#snd-up").disabled = false; $("#snd-up").textContent = "Ajouter";
+    up.disabled = true;
+    await act(() => upload(`/api/clocks/${encodeURIComponent(c.serial)}/sound?name=${encodeURIComponent(name)}`, field, "L'horloge la reçoit…"), "Sonnerie ajoutée").then(() => up.isConnected && pageClock(c.serial, "custom")).catch(() => { });
+    up.disabled = false;
   };
 }
 
@@ -657,11 +692,12 @@ async function pageUpdates() {
       <td class="right"><button class="small danger del">Supprimer</button></td></tr>`).join("") || `<tr><td class="muted" colspan="4">Aucune version.</td></tr>`}</tbody></table></div>`;
   fleetUpdates(clocks);
   $("#up").onclick = async () => {
-    const f = $("#pkg").files[0];
-    if (!f) return toast("Choisis un fichier", true);
-    $("#up").disabled = true; $("#up").textContent = "Envoi…";
-    await act(() => api("POST", `/api/packages?notes=${encodeURIComponent($("#notes").value)}`, f), "Version ajoutée").then(pageUpdates).catch(() => { });
-    $("#up").disabled = false; $("#up").textContent = "Envoyer";
+    const field = $("#pkg"), up = $("#up");
+    if (!field.files[0]) return toast("Choisis un fichier", true);
+    up.disabled = true;
+    // (a long one may end on another page, which must stay)
+    await act(() => upload(`/api/packages?notes=${encodeURIComponent($("#notes").value)}`, field), "Version ajoutée").then(() => up.isConnected && pageUpdates()).catch(() => { });
+    up.disabled = false;
   };
   $$("tr[data-v]").forEach((tr) => {
     const v = tr.dataset.v, sel = $(".target", tr), box = $(".serials", tr);
@@ -879,6 +915,52 @@ async function pageSim(version) {
 }
 
 // ---- settings -------------------------------------------------------------------------------------
+// The site itself: the file dropped is sent, tried and installed at once; then the site starts
+// again as the new version, and the page with it.
+async function pageSite() {
+  const s = await api("GET", "/api/site");
+  app.innerHTML = `<h1>Site</h1>
+    <div class="panel"><h2>Mettre à jour le site</h2>
+      ${dropZone('id="site"')}
+      <p class="muted small">Fichier <span class="mono">smartclock-site-….tar.gz</span>. Le site l'essaie d'abord, s'installe, puis redémarre tout seul. Si le fichier n'est pas bon, rien ne change. Les horloges, les réveils et le mot de passe restent.</p></div>
+    <div class="panel"><h2>Version installée</h2><p class="mono" id="site-version">${esc(s.version)}</p></div>
+    <p class="muted small">Pour mettre à jour les horloges, c'est dans <a href="#/updates">Mises à jour</a>.</p>`;
+  const field = $("#site"), z = field.closest(".drop");
+  field.onchange = async () => {
+    if (!field.files[0]) return;
+    try {
+      const { boot } = await api("GET", "/api/me");
+      const { version } = await act(() => upload("/api/site", field, "Essai de la nouvelle version…"));
+      field.disabled = true;
+      z.classList.add("sending", "wait");
+      z.style.setProperty("--sent", 1);
+      zoneSays(z, "Le site redémarre…", "La page revient toute seule.");
+      await siteBack(boot);
+      sessionStorage.setItem("site-updated", version);
+      location.reload();
+    } catch (e) {
+      field.disabled = false;
+      z.classList.remove("sending", "wait");
+      z.style.removeProperty("--sent");
+      field.value = ""; // the same file can be dropped again
+      zoneFile(z);
+      if (e.message !== "connexion nécessaire") toast(e.message, true);
+    }
+  };
+}
+// once the site has started again: its boot isn't the one of before
+async function siteBack(boot) {
+  for (const end = Date.now() + 60000; Date.now() < end; await new Promise((r) => setTimeout(r, 400))) {
+    const me = await fetch("/api/me", { signal: AbortSignal.timeout(3000) }).then((r) => r.json()).catch(() => null);
+    if (me && me.boot !== boot) return;
+  }
+  throw new Error("Le site n'est pas encore revenu. Recharge la page dans une minute ; sinon, redémarre l'appli dans ZimaOS.");
+}
+if (sessionStorage.getItem("site-updated")) {
+  toast(`Site mis à jour : version ${sessionStorage.getItem("site-updated")}`);
+  sessionStorage.removeItem("site-updated");
+}
+
 async function pageSettings() {
   const clocks = await api("GET", "/api/clocks");
   app.innerHTML = `<h1>Réglages</h1>

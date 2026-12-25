@@ -22,6 +22,8 @@ sous Linux :
   tableau de bord. Elle ne vérifie jamais toute seule en tâche de fond. Si le cadran ne
   redémarre pas après une mise à jour, l'horloge remet l'ancienne version d'elle-même ; on peut
   aussi revenir en arrière à la main ;
+- **sa propre mise à jour** (page *Site*) : tu déposes le fichier, il s'installe et redémarre tout
+  seul (voir plus bas) ;
 - **le simulateur** (page *Simulateur*) : une horloge virtuelle qui fait tourner le vrai écran
   d'un paquet envoyé dans *Mises à jour*, pour l'essayer avant de l'installer (voir plus bas) ;
 - un message ou une recherche de mise à jour envoyés à toutes les horloges d'un coup, le
@@ -114,7 +116,8 @@ l'horloge ne redémarre pas. La vérification se fera au prochain démarrage sou
    BUILD=$HOME/sc-build sh dashboard/build.sh
    ```
 
-   Ça donne `~/sc-build/dashboard/smartclock-dashboard-amd64` et `-arm64`.
+   Ça donne `~/sc-build/dashboard/smartclock-dashboard-amd64` et `-arm64` (et
+   `smartclock-site-VERSION.tar.gz`, les deux ensemble, pour les mises à jour suivantes).
 
 2. Dans ZimaOS, ouvre **Files**, va dans `AppData`, crée le dossier
    `smartclock-dashboard`, et dépose-y **les deux fichiers** (le bon est choisi tout seul).
@@ -155,9 +158,24 @@ l'horloge ne redémarre pas. La vérification se fera au prochain démarrage sou
 4. Ouvre **http://192.168.1.10:8780** (l'adresse du serveur) : la première fois, la page
    demande de choisir le mot de passe du tableau de bord.
 
-Pour mettre à jour le tableau de bord lui-même : remplace les deux fichiers dans
-`AppData/smartclock-dashboard`, puis redémarre l'app dans ZimaOS. Tout ce qu'il garde
-(horloges, clés, versions) est dans ce même dossier : `state.json` et `packages/`.
+Tout ce qu'il garde (horloges, clés, versions) est dans ce même dossier : `state.json` et
+`packages/`.
+
+## Mettre à jour le tableau de bord
+
+Page **Site** : dépose `smartclock-site-….tar.gz`, sans l'ouvrir. Le reste se fait tout seul :
+
+1. le fichier part, la zone se remplit au fur et à mesure ;
+2. le tableau de bord essaie la nouvelle version à côté de lui, sur une copie de ses données ;
+3. si elle répond, il l'installe et redémarre avec, en quelques secondes ; la page revient d'elle-même,
+   sans se reconnecter.
+
+Si le fichier est abîmé, prévu pour une autre machine, trop ancien, ou si la nouvelle version ne
+démarre pas, rien ne change et la page dit pourquoi. Pour revenir en arrière, dépose le fichier de la
+version d'avant.
+
+**La première fois**, si ton tableau de bord n'a pas encore l'onglet *Site* : remplace les deux
+fichiers dans `AppData/smartclock-dashboard` (page **Files** de ZimaOS), puis redémarre l'app.
 
 ## Faire une mise à jour pour les horloges
 
@@ -219,6 +237,8 @@ sudo apt install clang lld wasi-libc libc++-21-dev-wasm32 libc++abi-21-dev-wasm3
 - Les échanges ne sont pas chiffrés (réseau local, sans HTTPS) : **n'ouvre pas le port 8780
   sur Internet**.
 - La sauvegarde (Réglages) contient les clés des horloges : garde-la pour toi.
+- La page *Site* fait tourner sur ton serveur le programme qu'on y dépose : n'y mets qu'un fichier de
+  ce projet, et garde un vrai mot de passe. Sans être connecté, personne ne peut s'en servir.
 - Dissocier une horloge efface sa clé des deux côtés ; pour la reprendre, refais *Associer*.
 
 ## Si l'horloge ne trouve pas le tableau de bord
@@ -249,6 +269,9 @@ puis reconstruis et réinstalle (`tools/mkrootfs.sh` le copie dans `/etc/clock/`
   `userspace/clockface/web/web.c`, qui joue les autres programmes de l'horloge (réveils, météo,
   musique) et décrit ce que les deux se disent. Le module n'a accès ni au réseau ni à la page.
 - `internal/proto` : ce qu'ils partagent (ports 8780, 8781/UDP et 8790, signatures).
+- La page *Site* : `site.go`. Le programme se remplace lui-même et devient le nouveau (`exec`), sans
+  que ZimaOS ait à relancer l'app ; il range aussi les programmes dans `/data`, d'où la commande plus
+  haut les reprend à chaque démarrage. Test : `sh tests/test-site.sh`.
 - Tests sur le PC (après avoir récupéré le projet depuis GitHub, d'abord
   `chmod +x tests/fake-wpa_cli`) : `sh tests/test-dashboard.sh`, `sh tests/test-wifi.sh` (avec
   `tests/fake-wpa_cli` à la place de wpa_supplicant), et `go test ./cmd/clock-agent` dans

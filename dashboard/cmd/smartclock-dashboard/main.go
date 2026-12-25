@@ -8,7 +8,8 @@
 // (tools/mkupdate.sh) and uploaded here; clocks ask for them themselves. Answers the clocks'
 // discovery broadcast on UDP 8781.
 //
-// Everything is kept in DIR/state.json and DIR/packages/.
+// Everything is kept in DIR/state.json and DIR/packages/. The page also updates this program
+// (site.go).
 package main
 
 import (
@@ -472,7 +473,7 @@ func apiMe(w http.ResponseWriter, r *http.Request) {
 	mu.Lock()
 	setup := st.AdminHash == ""
 	mu.Unlock()
-	writeJSON(w, map[string]bool{"setup_needed": setup, "logged_in": loggedIn(r)})
+	writeJSON(w, map[string]any{"setup_needed": setup, "logged_in": loggedIn(r), "version": version, "boot": bootID})
 }
 
 func apiSetup(w http.ResponseWriter, r *http.Request) {
@@ -784,17 +785,22 @@ func readManifest(data []byte) (proto.Manifest, error) {
 		return m, errors.New("ce n'est pas un paquet .tar.gz")
 	}
 	tr := tar.NewReader(gz)
+	site := false
 	for {
 		h, err := tr.Next()
 		if err != nil {
 			break
 		}
+		site = site || strings.HasPrefix(filepath.Base(h.Name), siteName)
 		if strings.TrimPrefix(h.Name, "./") == "manifest.json" {
 			b, _ := io.ReadAll(io.LimitReader(tr, 1<<20))
 			if err := json.Unmarshal(b, &m); err != nil {
 				return m, err
 			}
 		}
+	}
+	if m.Version == "" && site {
+		return m, errors.New("c'est une mise à jour du site : dépose-la dans l'onglet Site")
 	}
 	if m.Version == "" {
 		return m, errors.New("pas de manifest.json : fais le paquet avec tools/mkupdate.sh")
@@ -1055,10 +1061,19 @@ func main() {
 	mux.HandleFunc("DELETE /api/packages/{version}", auth(apiPackageDelete))
 	mux.HandleFunc("GET /api/packages/{version}/sim", auth(apiPackageSim))
 	mux.HandleFunc("GET /api/backup", auth(apiBackup))
+	mux.HandleFunc("GET /api/site", auth(apiSite))
+	mux.HandleFunc("POST /api/site", auth(apiSiteUpdate))
 	web, _ := fs.Sub(webFS, "web")
-	mux.Handle("/", http.FileServer(http.FS(web)))
+	files := http.FileServer(http.FS(web))
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache") // the page of before, after an update of the site
+		files.ServeHTTP(w, r)
+	})
 
-	log.Printf("Smart Clock dashboard on %s, data in %s", *addr, dataDir)
-	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-	log.Fatal(srv.ListenAndServe())
+	log.Printf("Smart Clock dashboard %s on %s, data in %s", version, *addr, dataDir)
+	server = &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	if err := server.ListenAndServe(); err != http.ErrServerClosed {
+		log.Fatal(err)
+	}
+	select {} // an update of the site is taking over (become)
 }

@@ -1,14 +1,12 @@
 <p align="center"><img src="docs/logo/logo-256.png" width="160" alt="Logo"></p>
 
-# 🔊 NOUVEAU : UN SEUL VOLUME POUR LA MUSIQUE ET LE RÉVEIL, À BAISSER PENDANT QU'IL SONNE
+# 🔄 NOUVEAU : LE SITE SE MET À JOUR TOUT SEUL, DANS SON ONGLET « SITE »
 
-# ⏰ « Répéter » : de 1 à 60 minutes, au choix
+# 📊 Une vraie barre d'envoi : la zone se remplit pendant que le fichier part
 
-# 🔌 Port USB : PC, ou chargeur de téléphone
+# 🟣 Mes fonds d'écran : néon violet le jour, néon sombre la nuit
 
-# 📂 Tableau de bord : une grande zone pour déposer tes fichiers
-
-![Le réveil qui sonne, avec sa barre de volume](docs/images/cadran-sonnerie.png)
+![L'onglet Site, pendant l'envoi d'une mise à jour](docs/images/tableau-site.jpg)
 
 ---
 
@@ -18,7 +16,7 @@ Une Lenovo Smart Clock Gen 1 (CD-24501F, MT8167S) sans Google : Alpine Linux, un
 verre dépoli façon iOS, la musique du téléphone en Bluetooth, des réveils qui sonnent même
 sans Internet, et un tableau de bord sur le serveur de la maison pour tout régler.
 
-![Le cadran le soir](docs/images/cadran-accueil-soir.png)
+![Le cadran, sur mon fond d'écran](docs/images/cadran-accueil-neon.png)
 
 > **Projet de base.** Tout le travail de fond (déverrouillage, noyau, Wi-Fi, son, écran,
 > Bluetooth, Home Assistant) vient du projet de **kortregt**,
@@ -48,7 +46,7 @@ sans Internet, et un tableau de bord sur le serveur de la maison pour tout régl
 | **Météo** | Open-Meteo, gratuit et sans compte, prévisions sur 5 jours ; sous les prévisions, **vigilance Météo-France** du département (via MeteoAlarm), **qualité de l'air, UV et pollens** du jour, chacun avec sa couleur ; un triangle jaune, orange ou rouge à côté de la météo quand une vigilance est en cours. **« Pluie dans 20 min »** sur l'accueil quand la pluie ou la neige approche (au quart d'heure près), et un **ciel animé** derrière les prévisions : soleil, gouttes, neige, brouillard, orage, étoiles ; il réagit au doigt. |
 | **Bilan du matin** | Quand on arrête le réveil : la météo du jour et quoi prendre (parapluie, manteau), lever et coucher du soleil, lune, temps de demain et prochain jour férié. |
 | **Minuteur et sieste** | Un onglet pour les deux : minuteur (molettes ou 1 à 30 min, +1 min, pause), compte à rebours sur l'accueil, écran « Minuteur terminé » ; sieste de 10 min à 1 h qui sonne comme un réveil. |
-| **Tableau de bord** | Un programme pour ZimaOS (ou tout serveur) : voir l'écran en direct, choisir le cadran, sa couleur et le fond d'écran, régler réveils, luminosité, volume et sonneries, envoyer ses photos, envoyer un message, mettre à jour, plusieurs horloges. Voir [dashboard/LISEZMOI.md](dashboard/LISEZMOI.md). |
+| **Tableau de bord** | Un programme pour ZimaOS (ou tout serveur) : voir l'écran en direct, choisir le cadran, sa couleur et le fond d'écran, régler réveils, luminosité, volume et sonneries, envoyer ses photos, envoyer un message, mettre à jour, plusieurs horloges. Il se met aussi à jour lui-même : on dépose le fichier, il l'essaie, l'installe et redémarre tout seul. Voir [dashboard/LISEZMOI.md](dashboard/LISEZMOI.md). |
 | **Simulateur** | Dans le tableau de bord : essayer une mise à jour avant de l'installer, sur une horloge virtuelle qui fait tourner son vrai écran, à la souris, avec l'heure et la météo qu'on veut. |
 | **Mises à jour sûres** | Depuis le tableau de bord, avec une barre de progression en verre sur l'horloge, retour à la version précédente, et **vérification après redémarrage** : si l'horloge ne redémarre pas correctement 3 fois, l'ancienne version revient toute seule. |
 | **Mode secours** | Si le cadran plante en boucle, un écran de secours affiche l'adresse, le Wi-Fi et comment réparer. |
@@ -93,6 +91,15 @@ avec le même code que sur l'horloge (800 × 480).
 jour, au soir et à la nuit.
 
 ![Les 16 fonds d'écran](docs/images/cadran-les-fonds.jpg)
+
+### Mes fonds d'écran
+
+Ceux de mes horloges, et de la plupart des images de cette page. Pour les mettre sur la tienne :
+télécharge-les, puis dépose-les sur la page *Fonds et sonneries* du tableau de bord.
+
+| Le jour : [neon-jour.webp](fonds-ecran/neon-jour.webp) | La nuit : [neon-nuit.webp](fonds-ecran/neon-nuit.webp) |
+|---|---|
+| ![](fonds-ecran/neon-jour.webp) | ![](fonds-ecran/neon-nuit.webp) |
 
 ### Le ciel animé des prévisions
 
@@ -182,8 +189,8 @@ réseau. Les images viennent d'un tableau de bord de démonstration avec des hor
 | ![](docs/images/tableau-reveils.jpg) | ![](docs/images/tableau-ecran-son.jpg) |
 | **Fonds d'écran et sonneries** | **Système et Wi-Fi** |
 | ![](docs/images/tableau-fonds-sonneries.jpg) | ![](docs/images/tableau-systeme-wifi.jpg) |
-| **Le simulateur** | |
-| ![](docs/images/tableau-simulateur.jpg) | |
+| **Le simulateur** | **Mettre à jour le site** |
+| ![](docs/images/tableau-simulateur.jpg) | ![](docs/images/tableau-site.jpg) |
 
 ## Installer
 
@@ -215,6 +222,11 @@ Depuis une version d'avant, l'horloge peut rester bloquée à 100 % sur « Redé
 l'horloge » : la débrancher 10 secondes et la rebrancher. Ça n'arrive qu'une fois, c'est corrigé
 depuis « Le journal de 9h toujours prêt ».
 
+Le tableau de bord aussi se met à jour sans rien démonter : déposer `smartclock-site-….tar.gz` dans
+son onglet *Site*. Il redémarre tout seul, en quelques secondes. Un tableau de bord qui n'a pas
+encore cet onglet se remplace une dernière fois à la main :
+[comment faire](dashboard/LISEZMOI.md#mettre-à-jour-le-tableau-de-bord).
+
 ### Revenir à Android
 
 [bascule/LISEZMOI.md](bascule/LISEZMOI.md) (`sh bascule/build.sh` fabrique les programmes Windows
@@ -229,6 +241,7 @@ et Linux).
 | [rootfs-overlay/](rootfs-overlay/) | Les fichiers ajoutés à Alpine : démarrage, réveils, météo, Bluetooth |
 | [initramfs/](initramfs/) | Le premier programme au démarrage, dont le retour automatique en arrière |
 | [kernel/patches/](kernel/patches/) | Les corrections du noyau (dont le Wi-Fi point d'accès) |
+| [fonds-ecran/](fonds-ecran/) | Mes deux fonds d'écran, jour et nuit |
 | [tools/](tools/) | Construction des images, installation, simulateur |
 | [tests/](tests/) | Tests sur PC : cadran, ciel étoilé, tableau de bord, simulateur, Wi-Fi, météo, Bluetooth |
 | [bascule/](bascule/) | Choisir Linux ou Android au démarrage |
@@ -256,7 +269,8 @@ Par exemple, dans ton README :
 
 Cette licence ne couvre que mon travail. Pour les fichiers de **kortregt**, c'est à lui qu'il faut
 demander, et les éléments d'autres auteurs (polices, icônes, étoiles, noyau…) gardent leur propre
-licence : la liste est dans [NOTICE](NOTICE).
+licence : la liste est dans [NOTICE](NOTICE). Elle ne couvre pas non plus les deux images de
+[fonds-ecran/](fonds-ecran/).
 
 ## Remerciements
 

@@ -2,8 +2,9 @@
 # Draw each view of the clock face on this PC, as PNG pictures, to check the look without the
 # clock. Builds the face with `make SIM=1` (gcc, g++ and LVGL v9.6 in $BUILD/lvgl), makes up
 # the weather, alarms and a track with a generated cover, and draws each view: over the
-# wallpaper ($WALLPAPER, default $BUILD/wallpaper.ppm, as tools/mkrootfs.sh installs it) when
-# there is one, and the clock over each time-of-day background.
+# wallpapers ($WALLPAPER and $WALLPAPER_NIGHT, default $BUILD/wallpaper.ppm and
+# wallpaper-night.ppm, as tools/mkrootfs.sh installs them) when there are any, and the clock
+# over each time-of-day background. The project's pictures have those of fonds-ecran/.
 #   BUILD=/path/to/build sh tools/clocksim.sh [out-dir]       (default build/clocksim)
 #   SIM_ONLY=cadran BUILD=... sh tools/clocksim.sh            only the views named cadran...
 set -eu
@@ -13,6 +14,7 @@ BUILD=${BUILD:?set BUILD to the build directory holding lvgl/}
 OUT=${1:-$PROJ/build/clocksim}
 BIN=$BUILD/clockface-sim
 WALLPAPER=${WALLPAPER:-$BUILD/wallpaper.ppm}
+WALLPAPER_NIGHT=${WALLPAPER_NIGHT:-$BUILD/wallpaper-night.ppm}
 case "$BUILD" in *' '*) echo "clocksim: BUILD can't contain spaces (make)" >&2; exit 1 ;; esac
 
 make -s -C "$PROJ/userspace/clockface" SIM=1 LVGL="$BUILD/lvgl" OUT="$BIN" -j"$(nproc)"
@@ -64,7 +66,7 @@ draw() {
 	mkdir -p "$d"
 	printf 'TIME_FORMAT=24\nICON_STYLE=line\nBACKGROUND=%s\n' "$bg" > "$d/clockface.conf"
 	[ ! -r "$WALLPAPER" ] || cp "$WALLPAPER" "$d/wallpaper.ppm"
-	[ ! -r "$BUILD/wallpaper-night.ppm" ] || cp "$BUILD/wallpaper-night.ppm" "$d/"
+	[ ! -r "$WALLPAPER_NIGHT" ] || cp "$WALLPAPER_NIGHT" "$d/wallpaper-night.ppm"
 	# the weather now: SIM_WX="condition|text"
 	printf '%s\n' "${SIM_WX:-cloudy|6°  Couvert}" | tr '|' '\n' > "$d/weather"
 	touch -d "@$t" "$d/weather"	# the face hides weather older than 15 minutes

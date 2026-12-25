@@ -98,8 +98,21 @@ textarea { width: 100%; min-height: 64px; resize: vertical; }
   position: relative; display: grid; place-content: center; justify-items: center; gap: 2px;
   min-height: 140px; padding: 16px 20px; text-align: center;
   border: 2px dashed var(--line-2); border-radius: 12px; background: var(--bg);
-  transition: background-color .15s, border-color .15s;
+  transition: background-color .15s, border-color .15s; overflow: hidden;
 }
+/* what's been sent, filling the zone from the left (upload in app.js); only its place moves */
+.drop::before {
+  content: ""; position: absolute; inset: 0; background: color-mix(in srgb, var(--link) 26%, transparent);
+  transform: translateX(calc((var(--sent, 0) - 1) * 100%)); transition: transform .3s ease-out;
+}
+.drop:not(.sending)::before { transition: none; }
+.drop.sending { border-style: solid; border-color: var(--link); }
+.drop.sending input { cursor: default; }
+.drop.sending b { font-size: 22px; font-variant-numeric: tabular-nums; }
+.drop.wait b { font-size: 15px; }
+.drop.wait::before { animation: wait 1.1s ease-in-out infinite alternate; }
+@keyframes wait { to { opacity: .35; } }
+.drop b, .drop span { position: relative; pointer-events: none; }	/* over the filling, the field still under the mouse */
 .drop input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .drop b { font-weight: 600; font-size: 15px; overflow-wrap: anywhere; }
 .drop:hover { background: var(--hover); }
