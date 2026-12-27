@@ -124,6 +124,34 @@
       ok("the timer rings", has(s, "/run/clock/timer", /^state=ringing$/m), s.read("/run/clock/timer"));
       shot(s, "minuteur");
     },
+    async wifi() {			// lost: the clock's own, by a QR code
+      const s = await open("2026-12-16T10:08:30"), own = () => s.read("/run/clock/wifi-ap");
+      run(s, 300);
+      ok("lost: the clock's own opens", s.order("wifi off") && /^ssid=SmartClock-/m.test(own()) && has(s, "/run/clock/notice", /^text=Wi-Fi perdu : touche ici/m), own());
+      run(s, 1300);
+      const lost = shot(s, "wifi-perdu");
+      tap(s, 400, 50, 1500);
+      const qr = shot(s, "wifi-qr");
+      ok("the banner: the code", differ(lost, qr) > 0.3 && s.read("/run/clock/notice") === null, differ(lost, qr).toFixed(2));
+      s.order("untouched 110");		// Réglages go back to the clock after 120
+      run(s, 12000);
+      ok("it stays while the phone is used", differ(qr, shot(s, "wifi-qr-reste")) < 0.02);
+      tap(s, 690, 418, 900);
+      shot(s, "wifi-ok");
+      ok("OK keeps it open", own() !== null);
+      s.order("untouched 110");
+      run(s, 12000);
+      ok("put away, Réglages go back as ever", differ(lost, shot(s, "wifi-heure")) < 0.3);
+      ok("(there again)", s.order("wifi off"));
+      run(s, 1300);
+      tap(s, 400, 50, 1500);
+      tap(s, 690, 418, 900);
+      tap(s, 692, 132, 1500);
+      ok("QR code: again", differ(qr, shot(s, "wifi-qr-2")) < 0.02);
+      ok("found again", s.order("wifi on") && own() === null);
+      run(s, 1300);
+      ok("the code goes", differ(qr, shot(s, "wifi-retrouve")) > 0.3);
+    },
     async night() {			// untouched, then a touch
       const s = await open("2026-12-16T23:10:00");
       s.order("untouched");
@@ -237,16 +265,25 @@
       tap(s, 717, 434, 900);
       tap(s, 690, 295, 900);
       const before = shot(s, "appareil");
-      tap(s, 694, 412, 900);
+      tap(s, 700, 412, 900);
       ok("Chargeur: asked first", usb() === "mode=pc state=pc" && differ(before, shot(s, "usb-question")) > 0.2, usb());
       tap(s, 230, 332, 900);
       ok("Annuler", usb() === "mode=pc state=pc" && differ(before, shot(s, "usb-annule")) < 0.02, usb());
-      tap(s, 694, 412, 900);
+      tap(s, 700, 412, 900);
       tap(s, 538, 332, 1500);
       ok("a charger", usb() === "mode=charger state=charger", usb());
       shot(s, "usb-chargeur");
-      tap(s, 574, 412, 1500);
+      tap(s, 592, 412, 1500);
+      ok("the files", usb() === "mode=files state=files", usb());
+      shot(s, "usb-fichiers");
+      tap(s, 484, 412, 1500);
       ok("a computer's again", usb() === "mode=pc state=pc", usb());
+      tap(s, 62, 44, 900);
+      tap(s, 62, 44, 900);
+      ok("+ and - held: the files", s.order("buttons") && usb() === "mode=files state=files" && has(s, "/run/clock/notice", /^text=.*Branche le PC/m), s.read("/run/clock/notice"));
+      run(s, 1200);
+      shot(s, "touches");
+      ok("+ and - held again: a computer's", s.order("buttons") && usb() === "mode=pc state=pc" && has(s, "/run/clock/notice", /^text=.*terminé/m), s.read("/run/clock/notice"));
     },
     async broken() {			// what the page can say of a package it can't run
       const no = async (name, change, re) => {

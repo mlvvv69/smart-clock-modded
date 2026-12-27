@@ -343,18 +343,41 @@ func installPackages(pkgs []string) error {
 	log.Printf("apk add %v", missing)
 	add := append([]string{"add", "--no-progress"}, missing...)
 	out, err := run("/sbin/apk", add...)
+	if err != nil && addedAnyway(missing, out) {
+		log.Printf("apk add: %v %s; %v there all the same", err, out, missing)
+		return nil
+	}
 	if err != nil {
 		// an old package list (a version since replaced on the mirror), or the network
 		// hiccuped: fetch the list again and try once more
 		log.Printf("apk add: %v %s; apk update, then again", err, out)
 		time.Sleep(3 * time.Second)
 		run("/sbin/apk", "update", "--no-progress")
-		out, err = run("/sbin/apk", add...)
+		first := out
+		if out, err = run("/sbin/apk", add...); err != nil && addedAnyway(missing, first+"\n"+out) {
+			log.Printf("apk add: %v %s; %v there all the same", err, out, missing)
+			return nil
+		}
 	}
 	if err != nil {
 		return fmt.Errorf("paquets Alpine %v : %v %s", missing, err, out)
 	}
 	return nil
+}
+
+// addedAnyway: apk fails each time while any package of the clock is marked broken in its list (dbus may
+// be, since the image was made: tools/mkrootfs.sh), whatever is added. What was asked for counts: there, and
+// not what apk complained about ("ERROR: umtprd-1.6.8-r4: ...").
+func addedAnyway(pkgs []string, said string) bool {
+	for _, pk := range pkgs {
+		if strings.Contains(said, "ERROR: "+pk+"-") {
+			return false
+		}
+		if _, err := run("/sbin/apk", "info", "-e", pk); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 func unpack(pkg, dest string) (proto.Manifest, error) {

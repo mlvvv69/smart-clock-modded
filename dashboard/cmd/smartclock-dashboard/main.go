@@ -101,6 +101,7 @@ type store struct {
 	// web sessions, by the SHA-256 of their cookie (the cookie itself is never stored), so a
 	// restart of the app doesn't log the page out
 	Sessions map[string]time.Time `json:"sessions,omitempty"`
+	Widget   widgetConf           `json:"widget"` // the iPhone widget (widget.go)
 }
 
 var (
@@ -1021,6 +1022,7 @@ func main() {
 	var p int
 	fmt.Sscan(port, &p)
 	go discovery(p)
+	go widgetLoop()
 
 	mux := http.NewServeMux()
 	// the clocks
@@ -1063,6 +1065,7 @@ func main() {
 	mux.HandleFunc("GET /api/backup", auth(apiBackup))
 	mux.HandleFunc("GET /api/site", auth(apiSite))
 	mux.HandleFunc("POST /api/site", auth(apiSiteUpdate))
+	widgetRoutes(mux, auth)
 	web, _ := fs.Sub(webFS, "web")
 	files := http.FileServer(http.FS(web))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

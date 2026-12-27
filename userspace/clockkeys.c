@@ -11,8 +11,8 @@
  *
  * Gestures, each running the shell command set for it in /etc/clock/keys.conf:
  *   VOLUP, VOLDOWN   press; repeats every 200 ms after holding 500 ms
- *   BOTH             both buttons pressed together
- *   BOTH_LONG        both held for 2 seconds
+ *   BOTH             both buttons pressed together (as they're let go, if BOTH_LONG does something)
+ *   BOTH_LONG        both held for 2 seconds (and no BOTH)
  *   MIC_OFF, MIC_ON  the mic switch moved (also written to /run/clock/mic)
  *   TAP, DOUBLE_TAP  a tap on the case; two within 500 ms are a double tap (and no TAP)
  * TAP_THRESHOLD in keys.conf sets how hard a tap has to be (1-31, x 62.5 mg; default 10).
@@ -37,8 +37,13 @@
 #include <sys/ioctl.h>
 #include <linux/i2c-dev.h>
 
+/* the paths: tests/test-keys.sh sets its own */
+#ifndef CONF
 #define CONF		"/etc/clock/keys.conf"
 #define MIC_STATE	"/run/clock/mic"
+#define GPIO_DIR	"/sys/class/gpio"
+#define ACCEL_I2C	"/dev/i2c-0"
+#endif
 
 #define COMBO_MS	150
 #define REPEAT_DELAY_MS	500
@@ -46,7 +51,6 @@
 #define BOTH_LONG_MS	2000
 #define DOUBLE_TAP_MS	500
 
-#define ACCEL_I2C	"/dev/i2c-0"
 #define ACCEL_ADDR	0x18
 #define ACCEL_ID	0xfa	/* BMA253 */
 
@@ -92,12 +96,12 @@ static int gpio_open(int gpio, int *edges)
 	char path[64], num[16];
 	struct stat st;
 
-	snprintf(path, sizeof(path), "/sys/class/gpio/gpio%d", gpio);
+	snprintf(path, sizeof(path), GPIO_DIR "/gpio%d", gpio);
 	if (stat(path, &st)) {
 		snprintf(num, sizeof(num), "%d", gpio);
-		write_file("/sys/class/gpio/export", num);
+		write_file(GPIO_DIR "/export", num);
 	}
-	snprintf(path, sizeof(path), "/sys/class/gpio/gpio%d/edge", gpio);
+	snprintf(path, sizeof(path), GPIO_DIR "/gpio%d/edge", gpio);
 	write_file(path, "both");
 	*edges = 0;
 	{
@@ -110,7 +114,7 @@ static int gpio_open(int gpio, int *edges)
 			fclose(f);
 		}
 	}
-	snprintf(path, sizeof(path), "/sys/class/gpio/gpio%d/value", gpio);
+	snprintf(path, sizeof(path), GPIO_DIR "/gpio%d/value", gpio);
 	return open(path, O_RDONLY);
 }
 
@@ -292,7 +296,8 @@ int main(int argc, char **argv)
 					both = 1;
 					both_long_done = 0;
 					both_at = t;
-					fire(EV_BOTH);
+					if (!actions[EV_BOTH_LONG])
+						fire(EV_BOTH);
 				} else {
 					pending = i;
 				}
@@ -303,6 +308,10 @@ int main(int argc, char **argv)
 					pending = -1;
 				if (repeating == i)
 					repeating = -1;
+				if (both && !both_long_done && actions[EV_BOTH_LONG]) {
+					fire(EV_BOTH);		/* let go before the 2 seconds */
+					both = 0;
+				}
 				if (!state[UP] && !state[DOWN])
 					both = 0;
 			}

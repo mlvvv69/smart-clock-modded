@@ -2,7 +2,8 @@ package main
 
 // The clock's own Wi-Fi, for when it has lost its network (a new box, a move): after five
 // minutes without a known network, or when asked (Réglages, Appareil, "Changer"), it opens
-// "SmartClock-XXXX", protected by a password shown on its screen. A phone that joins it gets
+// "SmartClock-XXXX", protected by a password; the screen shows a QR code that a phone's camera joins
+// it from, and the password to type (clockface's wifi_qr_show). A phone that joins it gets
 // the clock's Wi-Fi page (192.168.4.1, which also pops up as a sign-in page), picks the new
 // network, types its password; the clock tries it (wifi.go) and closes its own Wi-Fi once
 // connected.
@@ -194,11 +195,9 @@ func startAP(manual bool) {
 	os.Remove(p(apFile + ".error"))
 	writeKV(apFile, "ssid", ssid, "pass", pass, "ip", apIP, "manual", boolStr(manual),
 		"since", fmt.Sprint(time.Now().Unix()))
-	head := apNoticePrefix
-	if manual {
-		head = "Wi-Fi de l'horloge"
+	if !manual { // asked for: the clock's screen shows its QR code already, and what to type
+		notice(apNoticePrefix+" : touche ici pour le QR code qui reconnecte l'horloge.", 86400)
 	}
-	notice(fmt.Sprintf("%s : rejoins « %s », mot de passe %s, puis ouvre %s", head, ssid, pass, apIP), 86400)
 }
 
 func stopAP(why string) {
@@ -216,7 +215,7 @@ func stopAP(why string) {
 		apDown()
 	}
 	os.Remove(p(apFile))
-	if t := readKV(noticeFile)["text"]; strings.HasPrefix(t, apNoticePrefix) || strings.HasPrefix(t, "Wi-Fi de l'horloge") {
+	if strings.HasPrefix(readKV(noticeFile)["text"], apNoticePrefix) {
 		os.Remove(p(noticeFile))
 	}
 }

@@ -311,13 +311,14 @@ func snoozeMin(kv map[string]string) int {
 	return 9
 }
 
-// usbPort: what the USB port does (clock-usb); nil when the clock doesn't say
-func usbPort() map[string]string {
+// usbPort: what the USB port does (clock-usb); nil when the clock doesn't say. files: this clock
+// can send files (the dashboard may be newer than the clock)
+func usbPort() map[string]any {
 	kv := readKV(usbFile)
 	if kv["state"] == "" {
 		return nil
 	}
-	return map[string]string{"mode": kv["mode"], "state": kv["state"]}
+	return map[string]any{"mode": kv["mode"], "state": kv["state"], "files": true}
 }
 
 func apiUSB(w http.ResponseWriter, r *http.Request, b []byte) (any, error) {
@@ -327,8 +328,8 @@ func apiUSB(w http.ResponseWriter, r *http.Request, b []byte) (any, error) {
 	if err := json.Unmarshal(b, &in); err != nil {
 		return nil, err
 	}
-	if in.Mode != "pc" && in.Mode != "charger" {
-		return nil, errors.New("port USB : pc ou charger")
+	if in.Mode != "pc" && in.Mode != "charger" && in.Mode != "files" {
+		return nil, errors.New("port USB : pc, charger ou files")
 	}
 	done := make(chan struct{})
 	go func() {
@@ -673,13 +674,16 @@ func apiLogs(w http.ResponseWriter, r *http.Request, b []byte) (any, error) {
 		}
 		dmesg = strings.Join(l, "\n")
 	}
-	// the alarms' log and the screen's state too, after the agent's (a dashboard that only
+	// the alarms' log, the screen's state and the USB port's too, after the agent's (a dashboard that only
 	// shows "agent" shows them)
 	agent := tail(logFile, 200)
 	if al := tail("/var/log/clock-alarm.log", 80); al != "" {
 		agent += "\n\n--- réveil ---\n" + al
 	}
 	agent += "\n\n--- écran ---\n" + screenState()
+	if usb, err := run(usbCtl, "report"); err == nil {
+		agent += "\n\n--- port USB ---\n" + usb
+	}
 	return map[string]string{"agent": agent, "alarm": tail("/var/log/clock-alarm.log", 80), "kernel": dmesg}, nil
 }
 

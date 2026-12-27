@@ -34,6 +34,14 @@ out (`CONFIG_MTK_MUSB_SW_WITCH_MODE`), and [`initramfs/init`](../initramfs/init)
 side at each start, so nothing gives the port its 5 V. Writing `host` to `swmode` does
 (`mt_usb_set_vbus`), and `device` takes it away.
 
+**The controller has to be awake first.** In this build `mt_usb_connect` and `mt_usb_disconnect` are
+empty, so the controller is only started when something writes `device` to `swmode`, and only if a cable
+gives power at that moment (`usb_cable_connected`). Started without one, it stays off: a computer plugged
+in later isn't seen, and `host` then writes to registers whose clock isn't running
+(`musb_generic_disable`), which is ignored at best. So
+`echo 1 > /sys/module/musb_hdrc/parameters/musb_force_on`, then `device`, wake it up and keep it awake;
+`clock-usb` does that at each start, and before each change. Changing the gadget puts it to sleep again.
+
 [`clock-usb`](../rootfs-overlay/usr/local/bin/clock-usb) does it, from Réglages or the dashboard: `pc`
 (the default) or `charger`, kept in `/var/lib/clock/usb`. A computer gives 5 V too, and two supplies on
 one line can harm its port, so:
@@ -41,12 +49,37 @@ one line can harm its port, so:
 - it never switches once a computer has been seen, in `/sys/class/udc/*/state` or `current_speed`. This
   kernel leaves the state at `configured` after an unplugging, so it takes a restart without the
   computer. A computer that's off isn't seen: hence the warning on the screen;
-- at a start it waits until 45 s of uptime, for a computer to show up, before switching;
+- at a start it waits until 45 s of uptime, for a computer to show up, before switching, and 5 s each
+  time it has just woken the port up;
 - it writes `/var/lib/clock/usb.trying` just before, and removes it 20 s later: found at the next start,
-  it means that the clock went down with it, and the port goes back to `pc`.
+  it means that the clock went down with it, and the port goes back to `pc`. `usb.waking` does the same
+  for the waking up: found at a start, the port is left asleep until something is chosen.
 
-This comes from reading the kernel's source (`usb20.c`, `usb20_host.c`), and is tested against made-up
-files ([`tests/test-usb.sh`](../tests/test-usb.sh)).
+Then it checks: `/sys/class/switch/otg_state/state` has to be 1, and `ocp-gpio` in
+`/sys/kernel/debug/gpio` (the pin that `mt_usb_set_vbus` drives) `hi`. `hi` is sure, and `lo` after a
+`hi` means that the power was cut. `lo` from the beginning may only mean that the chip doesn't read a pin
+it drives: the state is then `unsure`, and the screen says so. It's the kernel's order that is checked,
+not the volts on the port.
+
+### Sending files
+
+`clock-usb files`, from Réglages, the dashboard, or **volume + and − held for 2 seconds**
+(`BOTH_LONG` in `keys.conf`; the same again stops it): the clock shows a computer two folders, as an
+Android phone does (MTP), `Fichiers` (`/var/lib/clock/files`, to read and write) and `Sonneries` (the
+wake sounds, to read). Windows opens it by itself; macOS needs a program for Android phones.
+
+- The program is Alpine's [`umtprd`](https://github.com/viveris/uMTP-Responder) (GPL-3.0), through
+  FunctionFS, with [`usb-files.conf`](../rootfs-overlay/etc/clock/usb-files.conf). It runs as `nobody`:
+  it can't read what's private, nor take the disk's last 5 %.
+- The function changes inside the one gadget that `initramfs/init` made: this kernel has a single
+  `android0` device for all gadgets (`CONFIG_USB_CONFIGFS_UEVENT`), and a second gadget breaks it. The
+  serial console and the USB network come back with `pc`.
+- It isn't kept over a restart, and it never goes straight back to `charger` once a computer was seen.
+- The USB network stalls on bulk transfers (above). Whether big files suffer from it too isn't known.
+
+All of this comes from reading the kernel's source (`usb20.c`, `usb20_host.c`, `configfs.c`), and is
+tested against made-up files ([`tests/test-usb.sh`](../tests/test-usb.sh)), not on a real clock yet.
+`clock-usb report` prints what the kernel says of the port; the dashboard shows it in the logs.
 
 The community UART (USB-A pins 5/6, **1.8 V**, 921600 baud) is documented in
 [lenovo-cube-hacking](https://github.com/untocodes/lenovo-cube-hacking), but none of this

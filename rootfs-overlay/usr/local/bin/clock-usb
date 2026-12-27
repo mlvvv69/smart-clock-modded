@@ -1,15 +1,21 @@
 #!/bin/sh
 # What the USB port at the back does: link the clock to a computer (its serial console and its
-# network, docs/05-usb-and-alpine.md), or give 5 V to charge a phone, as Lenovo's system did.
+# network, docs/05-usb-and-alpine.md), give 5 V to charge a phone, as Lenovo's system did, or show
+# a computer two folders of the clock, as an Android phone does (MTP, umtprd).
 #
-#   clock-usb pc | charger      chosen in Réglages or on the dashboard, and kept
-#   clock-usb boot              from clock-agent, as the clock starts
-#   clock-usb status            mode= what's chosen, state= what the port does:
+#   clock-usb pc | charger | files   chosen in Réglages or on the dashboard; pc and charger are kept
+#   clock-usb button                 + and - held (keys.conf): files, or back to pc
+#   clock-usb boot                   from clock-agent, as the clock starts
+#   clock-usb report                 what the kernel says of the port, for the dashboard's logs
+#   clock-usb status                 mode= what's chosen, state= what the port does:
 #     pc        a computer's link (so it is after a start, until charger is chosen)
-#     charger   5 V on the port
-#     starting  charger, but the clock has just started: a computer has WAIT_S to show up
+#     charger   5 V on the port: the kernel's pin says so
+#     unsure    the kernel switched to charger, but the pin can't be read: 5 V, most likely
+#     starting  on its way (as the clock starts, a computer has WAIT_S to show up before charger)
 #     wait      charger, but a computer is or was plugged in: unplug it, then restart the clock
 #     failed    charger didn't work, or the clock went down with it: back to pc
+#     files     a computer sees the files
+#     nofiles   files didn't work: back to pc
 #
 # The kernel has no automatic switch (CONFIG_MTK_MUSB_SW_WITCH_MODE: its swmode file instead, that
 # initramfs/init sets to device), so somebody has to say. As a charger the clock gives 5 V on a line
@@ -18,96 +24,338 @@
 # "configured" after an unplugging, so only a restart tells that it's gone. A computer that's off or
 # asleep isn't seen.
 #
+# The port's controller sleeps when no cable was there as swmode was written, and nothing wakes it
+# up later: a computer plugged in then isn't seen, and "host" written while it sleeps touches a
+# controller without its clock (the charger that never came on). musb_force_on, then "device", keeps
+# it awake; each change of the port's function puts it to sleep again. Hence wake, everywhere.
+#
 # The choice is in /var/lib/clock/usb, and the state in /run/clock/usb (for the face and the agent).
 R=${CLOCK_USB_ROOT:-}		# tests/test-usb.sh: every path under it
 RUN=$R/run/clock
 PUB=$RUN/usb
+AWAKE=$PUB.awake		# the controller is awake
+SEEN=$PUB.computer		# a computer was seen since the clock started
+FILES=$PUB.files		# the port's function is files, or on its way
+WATCH=$PUB.watch		# who keeps an eye on it: one at a time
 SAVE=$R/var/lib/clock/usb
 TRYING=$SAVE.trying		# written as it switches, gone once the clock has survived it
+WAKING=$SAVE.waking		# the same, as it wakes the port up
 WAIT_S=${CLOCK_USB_WAIT_S:-45}
 TRY_S=${CLOCK_USB_TRY_S:-20}
 STEP_S=${CLOCK_USB_STEP_S:-1}
+LOOK_S=${CLOCK_USB_LOOK_S:-5}
+
+FORCE=$R/sys/module/musb_hdrc/parameters/musb_force_on
+OTG=$R/sys/class/switch/otg_state/state
+DEBUG=$R/sys/kernel/debug
+G=$R/sys/kernel/config/usb_gadget/clock	# initramfs/init's
+FFS=$R/dev/ffs-mtp
+CONF=$R/etc/clock/usb-files.conf
+SHARED=$R/var/lib/clock/files
+NOBODY=65534
 
 chosen() { [ "$(cat $SAVE 2>/dev/null)" = charger ] && echo charger || echo pc; }
 keep() { echo $1 > $SAVE.tmp && mv $SAVE.tmp $SAVE; }
 state() { sed -n 's/^state=//p' $PUB 2>/dev/null; }
 say() { printf 'mode=%s\nstate=%s\n' $1 $2 > $PUB.tmp && mv $PUB.tmp $PUB; }
+log() { echo "$(date '+%d/%m %H:%M:%S') $1" >> $PUB.log; echo "clock-usb: $1" >&2; }
 switch() { find $R/sys/devices -name swmode 2>/dev/null | head -n 1; }
 lock() { exec 9> $RUN/usb.lock; flock 9; }
 
 # a computer is there, or was since the clock started
 computer() {
+	[ ! -e $SEEN ] || return 0
 	for d in $R/sys/class/udc/*; do
-		[ "$(cat $d/state)" = "not attached" ] || return 0
-		case "$(cat $d/current_speed 2>/dev/null)" in ''|UNKNOWN) ;; *) return 0 ;; esac
+		[ "$(cat $d/state 2>/dev/null)" = "not attached" ] || { : > $SEEN; return 0; }
+		case "$(cat $d/current_speed 2>/dev/null)" in ''|UNKNOWN) ;; *) : > $SEEN; return 0 ;; esac
 	done
 	return 1
+}
+
+port() {
+	set -- $R/sys/class/udc/*
+	[ -e "$1/state" ] && [ -n "$(switch)" ]
 }
 
 failed() {
 	keep pc
 	say pc failed
-	echo "clock-usb: $1" >&2
+	log "$1"
+}
+
+# "device": the 5 V go, if they were there, and the controller stays awake
+device() {
+	[ ! -e $FORCE ] || echo 1 > $FORCE
+	echo device > "$(switch)" || return 1
+	sleep $STEP_S
+	: > $AWAKE
+}
+
+wake() {
+	[ ! -e $AWAKE ] || return 0
+	port || return 1
+	echo 1 > $WAKING
+	sync
+	device
+	w=$?
+	rm -f $WAKING
+	return $w
+}
+
+# the pin that gives the 5 V: hi, lo, or nothing if it can't be read
+pin() {
+	[ -e $DEBUG/gpio ] || mount -t debugfs debugfs $DEBUG 2>/dev/null
+	case "$(grep ocp $DEBUG/gpio 2>/dev/null)" in
+	*" out hi"*) echo hi ;;
+	*" out lo"*) echo lo ;;
+	esac
 }
 
 charger() {
-	# as the clock starts, a computer that's plugged in takes a while to show up
+	case "$(state)" in charger|unsure) return 0 ;; esac	# a phone is charging
+	say charger starting
+	lock
+	[ "$(chosen)" = charger ] || return 0
+	unshare
+	if ! port; then
+		failed "no USB port to switch"
+		return 1
+	fi
+	see=0
+	[ -e $AWAKE ] || see=5
+	if ! wake; then
+		failed "the port doesn't wake up"
+		return 1
+	fi
+	exec 9>&-
+	# a computer takes a while to show up: as the clock starts, or once the port is awake
 	while ! computer; do
 		up=$(sed 's/[. ].*//' $R/proc/uptime)
-		[ "${up:-0}" -lt $WAIT_S ] || break
-		say charger starting
+		[ "${up:-0}" -lt $WAIT_S ] || [ $see -gt 0 ] || break
+		see=$((see - 1))
 		sleep $STEP_S
 		[ "$(chosen)" = charger ] || return 0	# changed meanwhile
 	done
 	lock
-	[ "$(chosen)" = charger ] && [ "$(state)" != charger ] || return 0
-	sw=$(switch)
-	set -- $R/sys/class/udc/*
-	if [ -z "$sw" ] || [ ! -e "$1/state" ]; then
-		failed "no USB port to switch"
-		return 1
-	fi
+	[ "$(chosen)" = charger ] && [ "$(state)" = starting ] || return 0
 	if computer; then
 		say charger wait
 		return 0
 	fi
 	echo $$ > $TRYING
 	sync
-	if ! echo host > $sw; then
+	if ! echo host > "$(switch)"; then
 		rm -f $TRYING
 		failed "the kernel refused"
 		return 1
 	fi
-	say charger charger
+	i=0
+	while [ $i -lt 5 ]; do
+		sleep $STEP_S
+		[ "$(cat $OTG 2>/dev/null)" = 0 ] || break
+		i=$((i + 1))
+	done
+	if [ $i = 5 ]; then
+		device
+		rm -f $TRYING
+		failed "the kernel didn't switch"
+		return 1
+	fi
+	if [ "$(pin)" = hi ]; then
+		say charger charger
+	else
+		say charger unsure	# "lo" too: this chip doesn't always read the pins it drives
+	fi
+	log "switched to charger, pin: $(pin)"
+	echo $$ > $WATCH
 	(
 		sleep $TRY_S
 		[ "$(cat $TRYING 2>/dev/null)" != $$ ] || rm -f $TRYING
+		while [ "$(state)" = charger ] && [ "$(cat $WATCH)" = $$ ]; do
+			if [ "$(pin)" = lo ]; then
+				lock
+				[ "$(state)" = charger ] && [ "$(cat $WATCH)" = $$ ] || exit
+				device
+				failed "the port has cut its power"
+				exit
+			fi
+			sleep $LOOK_S
+		done
 	) < /dev/null > /dev/null 2>&1 9>&- &
 }
 
+# The port's function changes inside the one gadget that initramfs/init made: this kernel keeps a
+# single "android_usb" device for all of them, and making a second gadget makes it fail.
+bind() { ls $R/sys/class/udc | head -n 1 > $G/UDC; }
+unbind() {
+	computer	# unbinding makes the kernel forget it
+	echo > $G/UDC
+	rm -f $AWAKE
+} 2>/dev/null
+
+umtprd_runs() { [ -s $PUB.umtprd ] && kill -0 "$(cat $PUB.umtprd)" 2>/dev/null; }
+
+# files: umtprd answers the computer, through functionfs. It runs as nobody: it can't read what's
+# private on the clock, nor take the last of the disk.
+share() {
+	command -v umtprd > /dev/null || { log "umtprd isn't installed"; return 1; }
+	port && [ -e $G/UDC ] || { log "no USB port to share files on"; return 1; }
+	: > $FILES
+	unbind
+	rm -f $G/configs/c.1/acm.GS0 $G/configs/c.1/ecm.usb0
+	mkdir -p $G/functions/ffs.mtp $FFS $SHARED
+	chown $NOBODY:$NOBODY $SHARED
+	mount -t functionfs -o uid=$NOBODY,gid=$NOBODY mtp $FFS || { log "no functionfs"; return 1; }
+	su -s /bin/sh nobody -c "exec umtprd -conf $CONF" < /dev/null > $RUN/umtprd.log 2>&1 9>&- &
+	echo $! > $PUB.umtprd
+	i=0
+	while [ ! -e $FFS/ep3 ]; do	# it has said what it does: the computer may ask
+		[ $i -lt 5 ] || { log "umtprd didn't start"; return 1; }
+		i=$((i + 1))
+		sleep $STEP_S
+	done
+	ln -s $G/functions/ffs.mtp $G/configs/c.1/
+	echo 0x0100 > $G/idProduct
+	bind || { log "the port refused the files"; return 1; }
+	wake
+}
+
+# a computer's link again
+unshare() {
+	[ -e $FILES ] || return 0
+	unbind
+	if umtprd_runs; then
+		p=$(cat $PUB.umtprd)
+		kill $p
+		i=0
+		while kill -0 $p 2>/dev/null; do
+			[ $i -lt 5 ] || { kill -9 $p; break; }
+			i=$((i + 1))
+			sleep $STEP_S
+		done
+	fi
+	rm -f $G/configs/c.1/ffs.mtp
+	umount $FFS 2>/dev/null
+	[ -e $G/configs/c.1/acm.GS0 ] || ln -s $G/functions/acm.GS0 $G/configs/c.1/
+	[ -e $G/configs/c.1/ecm.usb0 ] || ln -s $G/functions/ecm.usb0 $G/configs/c.1/
+	echo 0x0104 > $G/idProduct
+	bind || log "the port refused the computer's link"
+	rm -f $PUB.umtprd $FILES
+}
+
+files() {
+	lock
+	if [ "$(state)" = files ] && umtprd_runs; then
+		return 0
+	fi
+	keep pc		# at the next start, a computer that's still there mustn't get 5 V
+	case "$(state)" in charger|unsure) device ;; esac
+	rm -f $TRYING
+	say files starting
+	unshare
+	if ! share; then
+		unshare
+		wake
+		say pc nofiles
+		return 1
+	fi
+	say files files
+	log "a computer sees the files"
+	echo $$ > $WATCH
+	(
+		while sleep $LOOK_S; [ "$(cat $WATCH)" = $$ ]; do
+			lock
+			[ "$(state)" = files ] && [ "$(cat $WATCH)" = $$ ] || exit
+			if ! umtprd_runs; then
+				log "umtprd stopped"
+				unshare
+				wake
+				say pc nofiles
+				exit
+			fi
+			# it starts afresh after some unpluggings, and the kernel lets go of the port then
+			if [ -z "$(cat $G/UDC)" ] && [ -e $FFS/ep3 ]; then
+				unbind
+				bind && wake
+			fi
+			exec 9>&-
+		done
+	) < /dev/null > /dev/null 2>&1 9>&- &
+}
+
+pc() {
+	keep pc
+	lock
+	case "$(state)" in charger|unsure) device ;; esac
+	rm -f $TRYING $WATCH
+	unshare
+	wake
+	say pc pc
+}
+
+notice() { printf 'until=%s\ntext=%s\n' $(($(date +%s) + 15)) "$1" > $RUN/notice.tmp && mv $RUN/notice.tmp $RUN/notice; }
+
+report() {
+	echo "chosen=$(chosen)"
+	cat $PUB
+	echo "swmode=$(switch)"
+	echo "force_on=$(cat $FORCE) otg_state=$(cat $OTG)"
+	for d in $R/sys/class/udc/*; do echo "udc ${d##*/}: $(cat $d/state), $(cat $d/current_speed)"; done
+	echo "function: $(cat $G/UDC) $(ls $G/configs/c.1 | tr '\n' ' ')"
+	echo "pin: $(pin)"
+	grep ocp $DEBUG/gpio
+	for d in $R/sys/bus/usb/devices/*-*; do [ ! -e $d/idVendor ] || echo "plugged in: ${d##*/} $(cat $d/idVendor):$(cat $d/idProduct)"; done
+	ls $RUN/usb.* ${SAVE}.* | sed 's/.*\///' | tr '\n' ' '; echo
+	tail -n 20 $PUB.log
+	tail -n 10 $RUN/umtprd.log
+	[ -n "$R" ] || dmesg | grep -i 'usb\|otg\|vbus\|gadget' | tail -n 60
+} 2>/dev/null
+
 case "${1:-}" in
 status)	cat $PUB 2>/dev/null || printf 'mode=%s\nstate=pc\n' $(chosen) ; exit 0 ;;
-pc|charger|boot) mkdir -p $RUN ${SAVE%/*} ;;
-*)	echo "usage: clock-usb status | pc | charger | boot" >&2; exit 2 ;;
+report)	report; exit 0 ;;
+pc|charger|files|button|boot) mkdir -p $RUN ${SAVE%/*} ;;
+*)	echo "usage: clock-usb status | pc | charger | files | button | boot | report" >&2; exit 2 ;;
 esac
 
 case "$1" in
-pc)	keep pc
-	lock
-	# only from charger: the switch would cut a computer that's being used
-	[ "$(state)" != charger ] || echo device > $(switch)
-	rm -f $TRYING
-	say pc pc ;;
+pc)	pc ;;
 charger) keep charger
-	say charger starting
 	charger ;;
-boot)	case "$(state)" in ''|starting) ;; *) exit 0 ;; esac	# only the agent has restarted
-	if [ -e $TRYING ]; then
+files)	files ;;
+button)	if [ "$(state)" = files ]; then
+		pc
+		notice "Envoi de fichiers terminé."
+	elif files; then
+		notice "Envoi de fichiers. Branche le PC à l'horloge."
+	else
+		notice "L'envoi de fichiers n'a pas marché."
+	fi ;;
+boot)	case "$(state)" in
+	''|starting) ;;
+	pc|wait|failed|nofiles)			# only the agent has restarted
+		if [ ! -e $WAKING ]; then lock; wake; fi
+		exit 0 ;;
+	*)	[ ! -e $AWAKE ] || exit 0
+		say charger starting ;;		# an older clock-usb switched a port that slept
+	esac
+	if [ -e $WAKING ]; then
+		if [ "$(chosen)" = charger ]; then
+			failed "the clock went down as the port woke up"
+		else
+			say pc pc
+		fi
+	elif [ -e $TRYING ]; then
 		rm -f $TRYING
 		failed "the clock went down as it switched to charger"
+		lock
+		wake
 	elif [ "$(chosen)" = charger ]; then
 		charger
 	else
+		lock
+		unshare		# stopped halfway to files
+		wake
 		say pc pc
 	fi ;;
 esac

@@ -252,13 +252,68 @@ at pc pc; shows "Port USB" "the port"; shows "relier l'horloge à un ordinateur"
 at charger charger; shows "amais d.ordinateur" "charger"
 at charger wait; shows "Débranche l.ordinateur" "a computer is plugged in"
 at charger starting; shows "Vérification" "the clock is starting"
-at pc failed; shows "pas marché" "it didn't work"
-# Chargeur is asked twice, PC isn't
-at pc pc "694,412"; shows "Ne branche jamais un ordinateur" "the warning"
-at pc pc "694,412 262,332"; hides "Ne branche jamais" "Annuler"; shows "relier l'horloge à un ordinateur" "Annuler"
-at pc pc "694,412 538,332"; hides "Ne branche jamais" "yes"; shows "Vérification" "yes"
-at charger charger "574,412"; hides "Ne branche jamais" "PC, at once"
+at pc failed; shows "Chargeur n.a pas marché" "it didn't work"
+at charger unsure; shows "Devrait donner du courant" "a charger that can't be checked"
+at files starting; shows "Préparation" "files, on the way"
+at files files; shows "Branche un PC" "files"
+at pc nofiles; shows "envoi de fichiers n.a pas marché" "files didn't work"
+# Chargeur is asked twice, PC and Fichiers aren't
+at pc pc "700,412"; shows "Ne branche jamais un ordinateur" "the warning"
+at pc pc "700,412 262,332"; hides "Ne branche jamais" "Annuler"; shows "relier l'horloge à un ordinateur" "Annuler"
+at pc pc "700,412 538,332"; hides "Ne branche jamais" "yes"; shows "Vérification" "yes"
+at charger charger "484,412"; hides "Ne branche jamais" "PC, at once"
+at pc pc "592,412"; hides "Ne branche jamais" "Fichiers, at once"; shows "Préparation" "Fichiers, at once"
 echo "ok: the USB port"
+}
+
+# ---- the Wi-Fi, lost: a QR code to join the clock's own from a phone ----
+wifi() {
+own() { printf 'ssid=SmartClock-7K2M\npass=48210357\nip=192.168.4.1\nmanual=0\n' > "$T/run/wifi-ap"; }
+lost() { fresh; printf 'ssid=\nip=\n' > "$T/run/wifi"; }
+QR='qr WIFI:T:WPA;S:SmartClock-7K2M;P:48210357;;$'
+cat > "$T/agent" <<AGENT
+#!/bin/sh
+echo "\$*" >> "$T/run/asked"
+case "\$*" in
+"hotspot on") [ -e "$T/broken" ] && echo "message=le pilote n'a pas créé ap0" > "$T/run/wifi-ap.error" ||
+	printf 'ssid=SmartClock-7K2M\npass=48210357\nip=192.168.4.1\nmanual=1\n' > "$T/run/wifi-ap" ;;
+"hotspot off") rm "$T/run/wifi-ap" ;;
+esac
+AGENT
+chmod +x "$T/agent"
+export SIM_AGENT="$T/agent" SIM_TOUCH_MS=1300
+fresh; printf 'ssid=Maison\nip=192.168.1.42\n' > "$T/run/wifi"; face settings-6 ""
+shows "Maison · 192.168.1.42" "connected"; shows "Changer" "connected"; hides "Scanne" "connected"
+lost; face settings-6 ""; shows "Pas connecté" "no Wi-Fi"; shows "Connecter$" "no Wi-Fi"
+# Connecter: the clock's own Wi-Fi opens, and its code shows by itself
+lost; face settings-6 "692,132"
+grep -qx "hotspot on" "$T/run/asked" || fail "Connecter: the clock's own Wi-Fi isn't asked for"
+shows "Scanne ce code" "Connecter"; shows "$QR" "Connecter"
+for line in "Wi-Fi SmartClock-7K2M" "Mot de passe 48210357" "Page 192.168.4.1"; do	# to type
+	grep -qx "$line" "$T/texts" || fail "Connecter: no \"$line\" in: $(cat "$T/texts")"
+done
+# OK puts it away, QR code brings it back, Arrêter closes the clock's own Wi-Fi
+lost; own; face settings-6 ""; hides "Scanne" "opened by itself: nothing over the settings"; shows "QR code$" "its button"
+lost; own; face settings-6 "692,132"; shows "$QR" "QR code"
+lost; own; face settings-6 "692,132 690,418"; hides "Scanne" "OK"
+[ -e "$T/run/wifi-ap" ] || fail "OK closed the clock's own Wi-Fi"
+lost; own; face settings-6 "692,132 490,418"; hides "Scanne" "Arrêter"
+[ ! -e "$T/run/wifi-ap" ] || fail "Arrêter didn't close the clock's own Wi-Fi"
+# it can't: said, and it can be tried again
+lost; : > "$T/broken"; face settings-6 "692,132"; rm "$T/broken"
+hides "Scanne" "no Wi-Fi of its own"; shows "pilote" "why"; shows "Connecter$" "again"
+# connected since: an old failure is no news; a new one is
+fresh; printf 'ssid=Maison\nip=192.168.1.42\n' > "$T/run/wifi"; echo "message=le pilote n'a pas créé ap0" > "$T/run/wifi-ap.error"
+face settings-6 ""; shows "Maison · 192.168.1.42" "an old failure"; hides "pilote" "an old failure"
+: > "$T/broken"; face settings-6 "692,132"; rm "$T/broken"; shows "pilote" "a new failure, connected"; shows "Changer$" "still connected"
+# the banner on the clock leads there; another message doesn't
+lost; own; printf 'until=%s\ntext=Wi-Fi perdu : touche ici\n' $((NOW + 3600)) > "$T/run/notice"
+face home "400,50"; shows "$QR" "the banner"
+[ ! -e "$T/run/notice" ] || fail "the banner stays"
+lost; own; printf 'until=%s\ntext=À table !\n' $((NOW + 3600)) > "$T/run/notice"
+face home "400,50"; hides "Scanne" "another message"
+unset SIM_AGENT SIM_TOUCH_MS
+echo "ok: the Wi-Fi's QR code"
 }
 
 # ---- the sky, on the night screen ----
@@ -366,7 +421,7 @@ remote() {
 }
 
 ALL=$T
-for part in pill tabs ways motions settings broken summary volume usb stars remote; do
+for part in pill tabs ways motions settings broken summary volume usb wifi stars remote; do
 	mkdir "$ALL/$part"
 	( T=$ALL/$part; trap - EXIT; "$part" ) &
 	jobs="${jobs:-} $!"

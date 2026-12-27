@@ -591,12 +591,45 @@ static void bt_media(const char *cmd)
 	}
 }
 
-/* ---- clock-usb: what's chosen, and no computer in sight ------------------------------------------------ */
+/* ---- clock-usb: what's chosen, at once, and no computer in sight ------------------------------------------------ */
+
+static bool usb_files;
 
 static void usb_set(const char *mode)
 {
-	if (!strcmp(mode, "pc") || !strcmp(mode, "charger"))
+	usb_files = !strcmp(mode, "files");
+	if (!strcmp(mode, "pc") || !strcmp(mode, "charger") || !strcmp(mode, "files"))
 		put(RUN "/usb", "mode=%s\nstate=%s\n", mode, mode);
+}
+
+/* + and - held on the clock: files, or back to a computer's link (clock-usb button) */
+static void usb_button(void)
+{
+	usb_set(usb_files ? "pc" : "files");
+	put(RUN "/notice", "until=%ld\ntext=%s\n", (long)time(NULL) + 15,
+	    usb_files ? "Envoi de fichiers. Branche le PC à l'horloge." : "Envoi de fichiers terminé.");
+}
+
+/* ---- the Wi-Fi, and the clock's own when it's lost (clock-agent's hotspot.go) ---------------------------- */
+
+static void own_wifi(bool on, bool asked)
+{
+	if (!on) {
+		unlink(RUN "/wifi-ap");
+		return;
+	}
+	put(RUN "/wifi-ap", "ssid=SmartClock-7K2M\npass=48210357\nip=192.168.4.1\nmanual=%d\n", asked);
+	if (!asked)
+		put(RUN "/notice", "until=%ld\ntext=Wi-Fi perdu : touche ici pour le QR code qui reconnecte l'horloge.\n",
+		    (long)time(NULL) + 86400);
+}
+
+static void wifi(bool on)
+{
+	put(RUN "/wifi", on ? "ssid=Maison\nip=192.168.1.50\n" : "ssid=\nip=\n");
+	own_wifi(!on, false);
+	if (on)
+		put(RUN "/notice", "until=%ld\ntext=Wi-Fi : connectée à « Maison »\n", (long)time(NULL) + 15);
 }
 
 /* ---- what the face runs ------------------------------------------------------------------------------ */
@@ -624,6 +657,8 @@ int web_exec(const char *path, const char *arg0, ...)
 		put(RUN "/agent-pair", n > 2 ? "state=idle\n" : "state=error\nmessage=Le simulateur ne s'associe pas.\n");
 	else if (!strcmp(name, "clock-agent") && n > 1 && !strcmp(a[1], "update"))
 		put(RUN "/agent-update", "state=none\n");
+	else if (!strcmp(name, "clock-agent") && n > 2 && !strcmp(a[1], "hotspot"))
+		own_wifi(!strcmp(a[2], "on"), true);
 	return 0;
 }
 
@@ -808,10 +843,12 @@ EXPORT("sim_light") int sim_light(void)
  *   music on|off     the phone starts playing, or stops
  *   ring             alarm 1 rings now
  *   dawn HH:MM       alarm 1 every day at HH:MM, with a dawn 30 minutes before
- *   untouched        as if nobody had touched the screen for an hour (the night screen)
+ *   untouched [S]    as if nobody had touched the screen for S seconds, or an hour (the night screen)
  *   timer SECONDS    the timer, started
  *   stars            the night screen with the sky, chosen, and as untouched (in its hours)
  *   station          the same, and the space station coming over
+ *   buttons          + and - on the clock, held for 2 seconds
+ *   wifi on|off      the Wi-Fi is found again, or lost (and the clock opens its own)
  */
 EXPORT("sim_do") int sim_do(void)
 {
@@ -849,7 +886,7 @@ EXPORT("sim_do") int sim_do(void)
 		return 1;
 	}
 	if (!strcmp(what, "untouched")) {
-		lv_display_get_default()->last_activity_time = lv_tick_get() - 3600 * 1000;
+		lv_display_get_default()->last_activity_time = lv_tick_get() - (atoi(arg) > 0 ? atoi(arg) : 3600) * 1000;
 		return 1;
 	}
 	if (!strcmp(what, "stars") || !strcmp(what, "station")) {
@@ -857,6 +894,14 @@ EXPORT("sim_do") int sim_do(void)
 		if (!strcmp(what, "station"))
 			station_now();
 		lv_display_get_default()->last_activity_time = lv_tick_get() - 3600 * 1000;
+		return 1;
+	}
+	if (!strcmp(what, "wifi")) {
+		wifi(!strcmp(arg, "on"));
+		return 1;
+	}
+	if (!strcmp(what, "buttons")) {
+		usb_button();
 		return 1;
 	}
 	if (!strcmp(what, "timer") && atoi(arg) > 0) {

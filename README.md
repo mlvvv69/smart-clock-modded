@@ -40,7 +40,7 @@ sans Internet, et un tableau de bord sur le serveur de la maison pour tout régl
 | **Musique** | Le téléphone envoie sa musique en Bluetooth ; écran « en cours de lecture » teinté par la pochette. |
 | **Réveils** | Le premier onglet. Trois réveils, chacun avec son son : sonneries personnelles, Deezer, **le journal de 9h de France Inter** (téléchargé dès sa sortie, vers 9h13, et gardé sur l'horloge jusqu'au suivant) ou **une des 23 radios** (infos, rap, humour, chansons, hits, calme), volume qui monte jusqu'au volume de l'horloge (50 au minimum), sonneries en secours si la radio ne répond pas, **simulateur d'aube** (l'écran s'éclaire jusqu'à 45 min avant), Répéter / Arrêter à l'écran. **Répéter** attend de 1 à 60 min, au choix (Réglages › Réveil). |
 | **Un seul volume** | Le même pour la musique et les réveils, sur une grande barre : dans le centre de contrôle, dans les réglages, et **pendant que le réveil sonne**, pour le baisser sans l'arrêter. Les boutons de l'horloge marchent aussi à ce moment-là. |
-| **Port USB** | Au choix (Réglages › Appareil) : **PC**, pour relier l'horloge à un ordinateur, ou **Chargeur**, pour recharger un téléphone. En Chargeur, il ne faut jamais y brancher un ordinateur, même éteint. Pas encore essayé sur une vraie horloge. |
+| **Port USB** | Au choix (Réglages › Appareil) : **PC**, pour relier l'horloge à un ordinateur, **Fichiers**, pour en échanger avec un PC comme avec un téléphone Android (ou tenir **+ et −** pendant 2 secondes), ou **Chargeur**, pour recharger un téléphone. En Chargeur, il ne faut jamais y brancher un ordinateur, même éteint. Pas encore essayé sur une vraie horloge. |
 | **Écran de nuit** | De 22 h à 7 h : fond noir, l'heure seule, rétroéclairage au plus bas (un peu plus avec une lampe). Un toucher remet l'écran normal 1 min 30 ; l'aube et la sonnerie passent avant. |
 | **Ciel étoilé** | À la place du noir, si on le choisit (Réglages › Nuit) : le vrai ciel au-dessus de l'horloge, comme par une fenêtre. Étoiles, constellations, planètes et Lune, calculées par l'horloge elle-même, avec leur nom ; et la **Station spatiale** quand elle passe, avec sa trace et l'heure de son prochain passage visible. On glisse le doigt pour regarder ailleurs, on touche pour fermer. |
 | **Météo** | Open-Meteo, gratuit et sans compte, prévisions sur 5 jours ; sous les prévisions, **vigilance Météo-France** du département (via MeteoAlarm), **qualité de l'air, UV et pollens** du jour, chacun avec sa couleur ; un triangle jaune, orange ou rouge à côté de la météo quand une vigilance est en cours. **« Pluie dans 20 min »** sur l'accueil quand la pluie ou la neige approche (au quart d'heure près), et un **ciel animé** derrière les prévisions : soleil, gouttes, neige, brouillard, orage, étoiles ; il réagit au doigt. |
@@ -50,7 +50,7 @@ sans Internet, et un tableau de bord sur le serveur de la maison pour tout régl
 | **Simulateur** | Dans le tableau de bord : essayer une mise à jour avant de l'installer, sur une horloge virtuelle qui fait tourner son vrai écran, à la souris, avec l'heure et la météo qu'on veut. |
 | **Mises à jour sûres** | Depuis le tableau de bord, avec une barre de progression en verre sur l'horloge, retour à la version précédente, et **vérification après redémarrage** : si l'horloge ne redémarre pas correctement 3 fois, l'ancienne version revient toute seule. |
 | **Mode secours** | Si le cadran plante en boucle, un écran de secours affiche l'adresse, le Wi-Fi et comment réparer. |
-| **Wi-Fi sans câble** | Changer de réseau depuis le tableau de bord (avec retour à l'ancien en cas d'erreur) ; Wi-Fi perdu → l'horloge ouvre son propre Wi-Fi avec une page pour choisir le réseau. |
+| **Wi-Fi sans câble** | Changer de réseau depuis le tableau de bord (avec retour à l'ancien en cas d'erreur) ; Wi-Fi perdu → l'horloge ouvre son propre Wi-Fi et affiche un **QR code** : le téléphone le scanne, et une page s'ouvre pour choisir le réseau. |
 
 ## Le cadran
 
@@ -170,6 +170,10 @@ L'aube, 25 min, 10 min puis 1 min avant le réveil :
 | ![](docs/images/cadran-ecran-nuit.png) | ![](docs/images/cadran-mise-a-jour.png) |
 | **Mode nuit** | **Mode nuit avec la musique** |
 | ![](docs/images/cadran-nuit.png) | ![](docs/images/cadran-nuit-musique.png) |
+
+### Wi-Fi perdu : scanner pour reconnecter l'horloge
+
+![Le QR code qui reconnecte l'horloge](docs/images/cadran-wifi-qr.png)
 
 ### Mode secours
 

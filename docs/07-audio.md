@@ -85,7 +85,7 @@ are in the stock app's resources: `VolumeUpGpio` GPIO42, `VolumeDownGpio` GPIO57
 `MicGpio` GPIO23). [`userspace/clockkeys.c`](../userspace/clockkeys.c) watches them with
 GPIO edge interrupts and runs a command per gesture from
 [`/etc/clock/keys.conf`](../rootfs-overlay/etc/clock/keys.conf): `VOLUP`/`VOLDOWN` (press,
-repeating while held), `BOTH`, `BOTH_LONG` (2 s), and `MIC_OFF`/`MIC_ON` for the switch on
+repeating while held), `BOTH`, `BOTH_LONG` (2 s: the USB port sends files, or stops; `BOTH` then waits for the buttons to be let go), and `MIC_OFF`/`MIC_ON` for the switch on
 the back (also in `/run/clock/mic`). A press waits 150 ms for the other button, so pressing
 both doesn't change the volume. As set up: the buttons change the volume, both together
 play/pause. While an alarm rings they still change its volume, and both together do nothing:

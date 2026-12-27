@@ -23,6 +23,8 @@ Travail d'autres auteurs, non couvert par la licence de ce dépôt
   BSD 3-clause, see LICENSE there
 - Sample data (tests/fixtures/): Open-Meteo, MeteoAlarm and CelesTrak, under
   their own terms
+- umtprd (not in this repository: the clock installs Alpine's package): Viveris
+  Technologies, GPL-3.0, https://github.com/viveris/uMTP-Responder
 - Libraries inside the built programs (MAJ/): each under its own license
 
 More credits / autres crédits: README-original.md

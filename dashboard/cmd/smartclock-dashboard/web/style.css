@@ -200,3 +200,8 @@ ol { margin: 0; padding-left: 20px; }
 #sim { display: block; width: 100%; aspect-ratio: 5 / 3; background: #000; border-radius: 2px; touch-action: none; cursor: pointer; }
 #sim-msg { position: absolute; inset: 0; display: grid; place-content: center; padding: 10%; text-align: center; color: #ddd; }
 #sim-side button[aria-pressed=true] { background: var(--ink); border-color: var(--ink); color: var(--panel); }
+
+/* settings: the iPhone widget's sites */
+.w-site { margin-bottom: 8px; flex-wrap: nowrap; }
+.w-site input[type=text] { flex: 1 1 140px; min-width: 0; }
+.w-site input[type=number] { width: 80px; flex: none; }

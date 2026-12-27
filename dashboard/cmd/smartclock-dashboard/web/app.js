@@ -603,16 +603,23 @@ function tabSystem(c, s) {
 const USB_STATE = {
   pc: "Le port relie l'horloge à un ordinateur.",
   charger: "Le port donne du courant. N'y branche jamais un ordinateur.",
+  unsure: "Le port devrait donner du courant, mais l'horloge ne peut pas le vérifier. N'y branche jamais un ordinateur.",
   starting: "L'horloge vérifie qu'aucun ordinateur n'est branché…",
   wait: "Un ordinateur est ou était branché : débranche-le, puis redémarre l'horloge.",
   failed: "Le mode chargeur n'a pas marché : le port est revenu au mode PC.",
+  files: "Un PC branché à l'horloge voit ses fichiers, comme ceux d'un téléphone. Tenir + et − pendant 2 secondes sur l'horloge fait pareil.",
+  nofiles: "L'envoi de fichiers n'a pas marché : le port est revenu au mode PC.",
 };
 function usbPanel(c, u) {
   const box = $("#usb");
   if (!box) return; // another page meanwhile
-  box.innerHTML = `<h2>Port USB</h2>
-    <div class="row"><select id="usb-mode"><option value="pc">PC : relier un ordinateur</option><option value="charger" ${u.mode === "charger" ? "selected" : ""}>Chargeur : recharger un téléphone</option></select></div>
-    <p class="${["wait", "failed"].includes(u.state) ? "warn" : "muted"}">${esc(USB_STATE[u.state] || u.state)}</p>`;
+  // each clock has its own choice, kept by the clock itself; files last until it restarts
+  const kept = u.mode === "files" ? `Au prochain démarrage, « ${c.name} » reviendra au mode PC.`
+    : `Ce choix est propre à « ${c.name} », qui le garde même après un redémarrage.`;
+  box.innerHTML = `<h2>Port USB de « ${esc(c.name)} »</h2>
+    <div class="row"><select id="usb-mode"><option value="pc">PC : relier un ordinateur</option>${u.files ? `<option value="files" ${u.mode === "files" ? "selected" : ""}>Fichiers : en échanger avec un PC</option>` : ""}<option value="charger" ${u.mode === "charger" ? "selected" : ""}>Chargeur : recharger un téléphone</option></select></div>
+    <p class="${["wait", "failed", "nofiles", "unsure"].includes(u.state) ? "warn" : "muted"}">${esc(u.state === "starting" && u.mode === "files" ? "L'horloge prépare les fichiers…" : USB_STATE[u.state] || u.state)}</p>
+    <p class="muted small">${esc(kept)}</p>`;
   $("#usb-mode").onchange = async (e) => {
     const mode = e.target.value;
     if (mode === "charger" && !confirm("Passer le port USB en chargeur ?\n\nNe branche jamais un ordinateur dessus, même éteint : ça pourrait abîmer son port.")) return usbPanel(c, u);
@@ -836,6 +843,10 @@ async function pageSim(version) {
         <div class="row"><button class="small" data-sky="stars">Cette nuit</button><button class="small" data-sky="station">Passage de la station</button></div>
         <h2>Musique</h2>
         <div class="row"><button class="small" data-order="music on">Lancer</button><button class="small" data-order="music off">Arrêter</button></div>
+        <h2>Wi-Fi</h2>
+        <div class="row"><button class="small" data-order="wifi off">Perdu</button><button class="small" data-order="wifi on">Retrouvé</button></div>
+        <h2>Touches de l'horloge</h2>
+        <div class="row"><button class="small" data-order="buttons">Tenir + et −</button></div>
       </div></div>
     <p class="muted small">C'est le vrai écran de cette version, avec une météo, une musique, des réveils et des passages de la station inventés. Ne se voient que sur l'horloge : le son, le Bluetooth, la luminosité automatique, la fluidité et l'installation elle-même.</p>`;
   const canvas = $("#sim"), msg = $("#sim-msg"), time = $("#sim-time"), fast = $("#sim-fast");
@@ -961,6 +972,68 @@ if (sessionStorage.getItem("site-updated")) {
   sessionStorage.removeItem("site-updated");
 }
 
+// The iPhone widget: the sites it shows, and its script, ready to paste in Scriptable. The key is
+// only ever shown there, once.
+async function widgetPanel() {
+  const el = $("#widget"), conf = await api("GET", "/api/widget/conf");
+  let sites = conf.sites;
+  const here = location.hostname === "localhost" || location.hostname === "127.0.0.1" ? [] : [location.origin];
+  const addresses = [...new Set([...conf.addresses, ...here])];
+  el.innerHTML = `<h2>Widget iPhone</h2>
+    <p class="muted">Le NAS, l'horloge et tes sites sur l'écran d'accueil, avec l'app gratuite Scriptable.</p>
+    <div class="form">
+      <span class="label">Sites à suivre</span><div><div id="w-sites"></div>
+        <div class="row"><button class="small" id="w-add">Ajouter</button><button class="small" id="w-scan">Chercher</button><button class="small primary" id="w-save">Enregistrer</button></div></div>
+      <label class="label" for="w-addr">Adresses du NAS</label><div><textarea id="w-addr" class="mono" spellcheck="false">${esc(addresses.join("\n"))}</textarea>
+        <div class="muted small">Une par ligne, essayées dans l'ordre. Pour hors de chez toi, ajoute celle de Tailscale (100.…) si elle manque.</div></div>
+      <span class="label">Script</span><div><div class="row"><button id="w-make">${conf.has_key ? "Refaire le script" : "Créer le script"}</button>${conf.has_key ? `<button class="danger" id="w-cut">Couper l'accès</button>` : ""}</div>
+        <div class="muted small">${conf.has_key ? "Un widget est déjà relié. Refaire le script le coupe : il faudra coller le nouveau." : "Il contient une clé qui permet seulement de lire ces infos."}</div></div>
+    </div><div id="w-out" hidden><textarea id="w-code" class="mono" readonly rows="6" aria-label="Script du widget"></textarea>
+      <div class="row"><button class="primary" id="w-copy">Copier</button><span class="muted small">Dans Scriptable : +, colle, puis ▶. Ne montre ce script à personne.</span></div></div>`;
+  const draw = () => {
+    $("#w-sites").innerHTML = sites.map((s, i) => `<div class="row w-site"><input type="text" maxlength="40" aria-label="Nom du site" placeholder="Nom" value="${esc(s.name)}" data-i="${i}" data-k="name"><input type="number" min="1" max="65535" aria-label="Port du site" placeholder="Port" value="${esc(s.port || "")}" data-i="${i}" data-k="port"><button class="small danger" data-drop="${i}">Retirer</button></div>`).join("") || `<p class="muted">Aucun site pour l'instant.</p>`;
+    $$("#w-sites input").forEach((e) => (e.oninput = () => (sites[e.dataset.i][e.dataset.k] = e.dataset.k === "port" ? +e.value : e.value)));
+    $$("#w-sites [data-drop]").forEach((b) => (b.onclick = () => { sites = sites.filter((_, i) => i !== +b.dataset.drop); draw(); }));
+    $("#w-add").disabled = sites.length >= conf.max;
+  };
+  draw();
+  $("#w-add").onclick = () => { sites.push({ name: "", port: 0 }); draw(); };
+  $("#w-scan").onclick = async (e) => {
+    e.target.disabled = true;
+    try {
+      const found = (await act(() => api("GET", "/api/widget/scan"))).filter((f) => !sites.some((s) => s.port === f.port));
+      const room = found.slice(0, conf.max - sites.length);
+      sites = [...sites, ...room];
+      draw();
+      toast(room.length ? `${plural(room.length, "site trouvé", "sites trouvés")} : vérifie les noms, puis Enregistrer` : found.length ? `${conf.max} sites au plus` : "Aucun autre site trouvé entre les ports 8100 et 8199");
+    } finally { e.target.disabled = false; }
+  };
+  $("#w-save").onclick = () => act(() => api("PUT", "/api/widget/sites", sites), "Sites enregistrés");
+  $("#w-make").onclick = async () => {
+    const list = $("#w-addr").value.split(/\s+/).filter(Boolean).map((a) => a.replace(/\/+$/, ""));
+    if (!list.length || list.some((a) => !/^https?:\/\/[\w.-]+(:\d+)?$/.test(a))) return toast("Vérifie les adresses : http://…:8780, une par ligne", true);
+    if (conf.has_key && !confirm("Le widget déjà relié ne marchera plus tant que tu n'auras pas collé le nouveau script. Continuer ?")) return;
+    const code = await act(() => api("GET", "/widget.js"));
+    const { key } = await act(() => api("POST", "/api/widget/key"));
+    conf.has_key = true;
+    $("#w-code").value = code.replace("const ADRESSES = [];", () => `const ADRESSES = ${JSON.stringify(list)};`).replace('const CLE = "";', () => `const CLE = ${JSON.stringify(key)};`);
+    $("#w-out").hidden = false;
+    $("#w-copy").focus();
+  };
+  // the page is plain http at home, where browsers don't give navigator.clipboard
+  $("#w-copy").onclick = async () => {
+    const t = $("#w-code");
+    t.focus(); t.setSelectionRange(0, t.value.length);
+    let ok = false;
+    try { if (navigator.clipboard) { await navigator.clipboard.writeText(t.value); ok = true; } else ok = document.execCommand("copy"); } catch { }
+    toast(ok ? "Script copié" : "Copie refusée : le texte est sélectionné, copie-le à la main", !ok);
+  };
+  if ($("#w-cut")) $("#w-cut").onclick = async () => {
+    if (!confirm("Couper l'accès du widget ? Il n'aura plus d'infos nouvelles.")) return;
+    await act(() => api("DELETE", "/api/widget/key"), "Accès coupé");
+    widgetPanel();
+  };
+}
 async function pageSettings() {
   const clocks = await api("GET", "/api/clocks");
   app.innerHTML = `<h1>Réglages</h1>
@@ -970,9 +1043,11 @@ async function pageSettings() {
       <span class="label">Actuel</span><div><input type="password" id="old" autocomplete="current-password"></div>
       <span class="label">Nouveau</span><div><input type="password" id="new" autocomplete="new-password"></div>
       <span></span><div><button id="pw">Modifier</button></div></div></div>
+    <div class="panel" id="widget"></div>
     <div class="panel"><h2>Sauvegarde</h2><p class="muted">Horloges, clés et versions dans un fichier JSON. Il donne accès aux horloges : à conserver en lieu sûr.</p>
       <a href="/api/backup"><button>Télécharger</button></a></div>
     <div class="panel"><button id="out">Se déconnecter</button></div>`;
+  widgetPanel();
   $("#msg").onclick = () => messageAll(clocks);
   $("#check").onclick = async () => {
     let n = 0;

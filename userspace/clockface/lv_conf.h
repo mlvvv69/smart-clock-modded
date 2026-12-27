@@ -27,6 +27,7 @@
 
 /* PNG decoding (the "ha" weather icons); JPEG (cover art, baseline only: gfx.c calls it) */
 #define LV_USE_LODEPNG		1
+#define LV_USE_QRCODE		1	/* the way to the clock's own Wi-Fi */
 #define LV_USE_TJPGD		1
 #define LV_USE_FS_STDIO		1
 #define LV_FS_STDIO_LETTER	'A'

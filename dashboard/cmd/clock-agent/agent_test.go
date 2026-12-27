@@ -399,3 +399,36 @@ esac
 		t.Fatalf("a failure not reported: %v", err)
 	}
 }
+
+// apk ends with "1 error" when any package of the clock is marked broken in its list, even one that has
+// nothing to do with what's added: the package is there, and the update goes on
+func TestInstallPackagesOtherBroken(t *testing.T) {
+	dir := testRoot(t, `{}`)
+	apk := func(added, said string) {
+		os.Remove(dir + "/added")
+		os.Remove(dir + "/apk.calls")
+		script := `#!/bin/sh
+echo "$*" >> ` + dir + `/apk.calls
+case "$1" in
+info) [ -e ` + dir + `/added ]; exit ;;
+add) ` + added + `
+	echo "` + said + `"; echo "1 error; 66.5 MiB in 94 packages"; exit 1 ;;
+esac
+`
+		if err := os.WriteFile(dir+"/sbin/apk", []byte(script), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apk(": > "+dir+"/added", "(1/1) Installing umtprd (1.6.8-r4)")
+	if err := installPackages([]string{"umtprd"}); err != nil {
+		t.Fatalf("there, but the update stops: %v", err)
+	}
+	if calls, _ := os.ReadFile(dir + "/apk.calls"); strings.Count(string(calls), "add") != 1 {
+		t.Fatalf("added again for nothing: %s", calls)
+	}
+	// the one that's added is the broken one: that's a failure
+	apk(": > "+dir+"/added", "ERROR: umtprd-1.6.8-r4: No space left on device")
+	if err := installPackages([]string{"umtprd"}); err == nil || !strings.Contains(err.Error(), "No space left") {
+		t.Fatalf("a broken package taken for good: %v", err)
+	}
+}

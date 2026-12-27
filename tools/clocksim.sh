@@ -99,6 +99,9 @@ draw() {
 		sed 's/|\([a-z]*=\)/\n\1/g' > "$d/air"
 	printf '%s\n' "${SIM_VIG:-level=1|color=Verte|text=Pas de danger}" | tr '|' '\n' > "$d/vigilance"
 	touch -d "@$t" "$d/air" "$d/vigilance"
+	# the clock's own Wi-Fi, open: SIM_OWN_WIFI=1
+	[ -z "${SIM_OWN_WIFI:-}" ] ||
+		printf 'ssid=SmartClock-7K2M\npass=48210357\nip=192.168.4.1\nmanual=0\n' > "$d/wifi-ap"
 	# the timer: SIM_TIMER=running:SECONDS_LEFT, paused:SECONDS_LEFT or ringing; SIM_NAP=MINUTES
 	case "${SIM_TIMER:-}" in
 	running:*) printf 'state=running\nend=%s\nleft=\n' $((t + ${SIM_TIMER#*:})) > "$d/timer" ;;
@@ -231,7 +234,9 @@ for v in cadrans fonds ecran meteo matin nuit appareil; do
 done
 SIM_USB='mode=charger|state=charger' scenario reglages-usb-chargeur 18:40 settings-6 -
 SIM_USB='mode=charger|state=wait' scenario reglages-usb-ordinateur 18:40 settings-6 -
-SIM_TOUCH=694,412 scenario reglages-usb-question 18:40 settings-6 -
+SIM_USB='mode=files|state=files' scenario reglages-usb-fichiers 18:40 settings-6 -
+SIM_TOUCH=700,412 scenario reglages-usb-question 18:40 settings-6 -
+SIM_OWN_WIFI=1 SIM_TOUCH=692,132 scenario reglages-wifi-qr 18:40 settings-6 -
 SIM_SCROLL=640 scenario reglages-cadrans-2 18:40 settings-0 -
 SIM_SCROLL=300 scenario reglages-fonds-2 18:40 settings-1 -
 

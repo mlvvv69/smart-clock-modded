@@ -65,7 +65,7 @@ clock() {
 	echo 1920 > "$c/sys/class/graphics/fb0/stride"
 	head -c $((1920 * 800)) /dev/zero > "$c/dev/fb0"
 	for cmd in clock-alarm clock-volume clock-usb; do
-		printf '#!/bin/sh\necho "%s $*" >> "%s/calls"\n' "$cmd" "$c" > "$c/usr/local/bin/$cmd"
+		printf '#!/bin/sh\necho "%s $*" >> "%s/calls"\n[ "$1" != report ] || echo "the report"\n' "$cmd" "$c" > "$c/usr/local/bin/$cmd"
 		chmod +x "$c/usr/local/bin/$cmd"
 	done
 	CLOCK_ROOT=$c AGENT_ADDR=127.0.0.1:$3 "$T/agent" serve > "$T/agent$1.log" 2>&1 &
@@ -154,14 +154,16 @@ done
 grep -qx 'clock-usb boot' "$T/c1/calls" || fail "the USB port isn't started"
 ag GET /status | jq -e '.usb == null' > /dev/null || fail "a USB port that says nothing"
 printf 'mode=charger\nstate=wait\n' > "$T/c1/run/clock/usb"
-ag GET /status | jq -e '.usb == {mode: "charger", state: "wait"}' > /dev/null || fail "the USB port in the status"
-for m in charger pc; do
+ag GET /status | jq -e '.usb == {mode: "charger", state: "wait", files: true}' > /dev/null || fail "the USB port in the status"
+for m in charger files pc; do
 	ag POST /usb "{\"mode\":\"$m\"}" | jq -e '.state == "wait"' > /dev/null || fail "the USB port: $m"
 	grep -qx "clock-usb $m" "$T/c1/calls" || fail "the USB port: $m isn't passed on"
 done
-for m in boot status '' 'charger; reboot'; do
+for m in boot status button report '' 'charger; reboot'; do
 	[ "$(code POST /api/clocks/$S1/agent/usb "{\"mode\":\"$m\"}")" = 400 ] || fail "the USB port: \"$m\" accepted"
 done
+# what the kernel says of the port is in the logs
+ag GET /logs | jq -r .agent | grep -A3 -e '--- port USB ---' | grep -q 'the report' || fail "the USB port isn't in the logs"
 ag POST /notice '{"text":"Le dîner est prêt !","seconds":60}' > /dev/null
 grep -qx 'text=Le dîner est prêt !' "$T/c1/run/clock/notice" || fail "notice"
 ag POST /bluetooth '{"visible":false}' > /dev/null

@@ -26,12 +26,14 @@ sous Linux :
   seul (voir plus bas) ;
 - **le simulateur** (page *Simulateur*) : une horloge virtuelle qui fait tourner le vrai écran
   d'un paquet envoyé dans *Mises à jour*, pour l'essayer avant de l'installer (voir plus bas) ;
+- **le widget iPhone** (page *Réglages*) : le serveur, l'horloge et tes sites sur l'écran d'accueil
+  du téléphone (voir plus bas) ;
 - un message ou une recherche de mise à jour envoyés à toutes les horloges d'un coup, le
   changement du mot de passe, une sauvegarde ;
 - **le Wi-Fi** de chaque horloge (onglet *Système*) : le réseau utilisé, les réseaux
   enregistrés, et un nouveau réseau à essayer (voir *Changer de Wi-Fi*) ;
-- **le port USB** (onglet *Système*) : relier un ordinateur, ou recharger un téléphone. En
-  chargeur, n'y branche jamais un ordinateur ;
+- **le port USB** (onglet *Système*) : relier un ordinateur, échanger des fichiers avec
+  lui, ou recharger un téléphone. En chargeur, n'y branche jamais un ordinateur ;
 - le **mode secours**, quand le cadran plante : un bandeau sur la page *Général*, avec
   *Relancer le cadran* et *Revenir à la version précédente*.
 
@@ -43,7 +45,8 @@ le tableau de bord ou par l'horloge elle-même.
 
 Touche l'écran, puis l'onglet **Réglages** en bas à droite, puis **Appareil** :
 
-- le Wi-Fi (réseau et adresse) et **Changer** : voir plus bas ;
+- le Wi-Fi (réseau et adresse) et **Changer**, ou **Connecter** s'il est perdu : un QR code
+  à scanner avec le téléphone, voir plus bas ;
 - **Associer** : l'horloge trouve le tableau de bord sur le réseau toute seule et affiche un
   code ; tape-le sur la page *Associer* du tableau de bord ;
 - **Rechercher** / **Installer** : les mises à jour ;
@@ -68,18 +71,21 @@ celui utilisé, ni le dernier). Si le nouveau réseau n'est pas celui du serveur
 disparaît de la page : c'est normal.
 
 **Sans tableau de bord** (nouvelle box, déménagement) : l'horloge ouvre **son propre Wi-Fi**,
-`SmartClock-XXXX`, après 5 minutes sans réseau connu, ou tout de suite avec
-**Changer** sur ce même écran. Son mot de passe (8 chiffres, nouveau à chaque
-fois) y est affiché, et aussi en haut de l'écran de l'horloge.
+`SmartClock-XXXX`, après 5 minutes sans réseau connu, ou tout de suite avec **Changer** (ou
+**Connecter**) dans Réglages › Appareil. Un QR code s'y affiche, avec à côté le mot de passe
+(8 chiffres, nouveau à chaque fois). Quand le Wi-Fi est perdu, touche le bandeau
+« Wi-Fi perdu » en haut de l'écran de l'horloge : il y mène directement.
 
-1. Sur le téléphone, rejoins `SmartClock-XXXX` avec ce mot de passe.
+1. Scanne le QR code avec l'appareil photo du téléphone et accepte de rejoindre
+   `SmartClock-XXXX` (ou rejoins-le à la main, avec le mot de passe).
 2. La page de l'horloge s'ouvre d'elle-même (sinon, ouvre `http://192.168.4.1`).
 3. Choisis le réseau, tape son mot de passe, *Connecter l'horloge*.
 4. Une fois l'horloge connectée, son Wi-Fi s'éteint : reconnecte le téléphone à ton réseau.
 
-Ouvert à la main, il se ferme après une connexion réussie, avec *Fermer ce Wi-Fi*, ou au bout
-de 20 minutes. Le mot de passe Wi-Fi tapé n'est jamais écrit tel quel sur l'horloge : elle
-enregistre la clé qui en est tirée (comme `wpa_passphrase`).
+Ouvert à la main, il se ferme après une connexion réussie, avec *Fermer ce Wi-Fi* sur la page,
+avec **Arrêter** à côté du QR code, ou au bout de 20 minutes. Le mot de passe Wi-Fi tapé n'est
+jamais écrit tel quel sur l'horloge : elle enregistre la clé qui en est tirée (comme
+`wpa_passphrase`).
 
 ## Mode secours
 
@@ -212,7 +218,8 @@ La page *Simulateur* fait tourner dans le navigateur le même programme que l'ho
 cadran, construit une deuxième fois pour le navigateur et rangé dans le paquet). La souris
 remplace le doigt : tout ce qui se touche sur l'horloge se touche ici, réglages compris. À
 côté : l'heure (ou une minute par seconde), la météo, un réveil qui sonne, le lever du jour,
-la musique. *Redémarrer* repart de zéro. Si le cadran plante, la page le dit.
+la musique, le Wi-Fi perdu puis retrouvé. *Redémarrer* repart de zéro. Si le cadran plante, la
+page le dit.
 
 Rien n'est envoyé aux horloges, et rien n'en vient : la météo, la musique, les réveils et le
 Wi-Fi affichés sont inventés. Ce qu'il ne montre pas : le son, le Bluetooth, la luminosité
@@ -227,6 +234,31 @@ pas. Pour qu'un nouveau paquet en ait un, `tools/mkupdate.sh` a besoin de ces ou
 sudo apt install clang lld wasi-libc libc++-21-dev-wasm32 libc++abi-21-dev-wasm32 libclang-rt-21-dev-wasm32
 ```
 
+## Le widget iPhone
+
+Deux widgets de verre, qui remplissent à eux deux une page de l'écran d'accueil, avec l'app gratuite
+[Scriptable](https://apps.apple.com/app/scriptable/id1405459188) :
+
+- le **grand** : le disque, la mémoire, le processeur et la température du serveur ; le prochain
+  réveil, la luminosité, le volume, le Wi-Fi et la musique de l'horloge ;
+- le **moyen** : jusqu'à 4 sites qui tournent sur le serveur, s'ils répondent, en combien de temps, et
+  leurs 24 dernières heures (elles repartent de zéro quand le tableau de bord redémarre).
+
+1. Depuis l'iPhone, ouvre le tableau de bord, page **Réglages**, partie *Widget iPhone*.
+2. *Sites à suivre* : **Chercher** trouve ceux des ports 8100 à 8199 (NAS Deploy) ; les autres
+   s'ajoutent avec leur nom et leur port. **Enregistrer**.
+3. **Créer le script**, puis **Copier**.
+4. Dans Scriptable : **+**, colle, puis ▶, et autorise l'accès au réseau local.
+5. *Choisir mon fond d'écran* : une capture d'une page vide de l'écran d'accueil. Le verre laisse voir
+   ce qu'il y a derrière.
+6. Sur l'écran d'accueil, ajoute un widget Scriptable **grand** et, dessous, un **moyen** ; appuie
+   longuement sur chacun, *Modifier le widget*, et choisis le script. Avec plusieurs horloges, écris le
+   nom de la tienne dans *Parameter*.
+
+iOS décide du moment où un widget se met à jour : environ tous les quarts d'heure, pas en direct. Un
+toucher ouvre le tableau de bord, ou le site touché. Hors de chez toi, il faut Tailscale, et l'adresse
+en `100.` dans *Adresses du NAS*. Sans réponse, le widget garde les dernières infos, avec leur heure.
+
 ## Sécurité
 
 - À l'association, l'horloge crée une **clé à elle**, que seul le tableau de bord reçoit, et
@@ -236,6 +268,9 @@ sudo apt install clang lld wasi-libc libc++-21-dev-wasm32 libc++abi-21-dev-wasm3
   de bord). Une horloge pas encore associée ne répond à rien.
 - Les échanges ne sont pas chiffrés (réseau local, sans HTTPS) : **n'ouvre pas le port 8780
   sur Internet**.
+- Le script du widget iPhone contient une **clé à lui**, qui permet seulement de lire ce qu'il affiche :
+  ni piloter une horloge, ni ouvrir la page. Le tableau de bord n'en garde que l'empreinte. Téléphone
+  perdu : *Réglages*, **Couper l'accès**.
 - La sauvegarde (Réglages) contient les clés des horloges : garde-la pour toi.
 - La page *Site* fait tourner sur ton serveur le programme qu'on y dépose : n'y mets qu'un fichier de
   ce projet, et garde un vrai mot de passe. Sans être connecté, personne ne peut s'en servir.
@@ -269,6 +304,8 @@ puis reconstruis et réinstalle (`tools/mkrootfs.sh` le copie dans `/etc/clock/`
   `userspace/clockface/web/web.c`, qui joue les autres programmes de l'horloge (réveils, météo,
   musique) et décrit ce que les deux se disent. Le module n'a accès ni au réseau ni à la page.
 - `internal/proto` : ce qu'ils partagent (ports 8780, 8781/UDP et 8790, signatures).
+- Le widget iPhone : `widget.go` (ce que lit le téléphone, `GET /api/widget`) et `web/widget.js` (le
+  script pour Scriptable). Test : `go test ./cmd/smartclock-dashboard` dans `dashboard/`.
 - La page *Site* : `site.go`. Le programme se remplace lui-même et devient le nouveau (`exec`), sans
   que ZimaOS ait à relancer l'app ; il range aussi les programmes dans `/data`, d'où la commande plus
   haut les reprend à chaque démarrage. Test : `sh tests/test-site.sh`.

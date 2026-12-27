@@ -4746,30 +4746,86 @@ static bool dev_busy(void)
 	       !strcmp(dev_upd_state, "installing") || !strcmp(dev_upd_state, "rebooting");
 }
 
-/* The Wi-Fi's line: the network and address, or the clock's own Wi-Fi
- * (clock-agent's hotspot: /run/clock/wifi-ap) with what to type on the phone. */
 static lv_obj_t *dev_usb, *dev_usb_text, *dev_usb_ask;
 static struct timespec dev_usb_time;
 static uint32_t dev_usb_asked;
-static void dev_usb_show(bool charger);
+static void dev_usb_show(const char *mode);
 
+/* ---- the clock's own Wi-Fi, and the QR code to join it ----
+ * Lost its network, or asked to change it, the clock opens a Wi-Fi of its own (clock-agent's hotspot:
+ * /run/clock/wifi-ap). A phone's camera joins it from the code, and the page to choose the new network
+ * pops up there by itself, as a hotel's does; what to type is beside it, in case it doesn't. */
+#define QR_IDLE_MS	(5 * 60000)
+#define QR_WAIT_MS	30000
+static lv_obj_t *dev_qr_sheet, *dev_qr, *dev_qr_type;
+static char dev_qr_says[160], wifi_ap_err[256];
+static uint32_t dev_wifi_asked, dev_qr_since;	/* the clock's own Wi-Fi, asked for; the code, shown */
+static bool dev_wifi_failed;			/* it couldn't, just now */
+
+static void wifi_qr_hide(void)
+{
+	lv_obj_set_hidden(dev_qr_sheet, true);
+}
+
+/* the code, if the clock's own Wi-Fi is on */
+static bool wifi_qr_show(void)
+{
+	char ssid[64], pass[32], says[160], t[200];
+
+	kv_get(wifi_ap_file, "ssid", ssid, sizeof(ssid));
+	kv_get(wifi_ap_file, "pass", pass, sizeof(pass));
+	if (!*ssid)
+		return false;
+	/* letters, digits and "-" only (hotspot.go): nothing to escape */
+	snprintf(says, sizeof(says), "WIFI:T:WPA;S:%s;P:%s;;", ssid, pass);
+	if (strcmp(says, dev_qr_says)) {
+		snprintf(dev_qr_says, sizeof(dev_qr_says), "%s", says);
+		lv_qrcode_update(dev_qr, says, strlen(says));
+	}
+	snprintf(t, sizeof(t), "Sinon, à la main :\nWi-Fi %s\nMot de passe %s\nPage 192.168.4.1", ssid, pass);
+	set_text_if(dev_qr_type, t);
+	dev_qr_since = tick_ms();
+	lv_obj_set_hidden(dev_qr_sheet, false);
+	lv_obj_move_foreground(dev_qr_sheet);
+	return true;
+}
+
+/* The Wi-Fi's line: the network and address, or the clock's own */
 static void update_device_wifi(void)
 {
-	char ssid[128], ip[64], ap_ssid[64], ap_pass[32], out[300];
+	char ssid[128], ip[64], ap_ssid[64], why[200], out[300];
 
 	kv_get(wifi_ap_file, "ssid", ap_ssid, sizeof(ap_ssid));
 	if (*ap_ssid) {
-		kv_get(wifi_ap_file, "pass", ap_pass, sizeof(ap_pass));
-		snprintf(out, sizeof(out), "Rejoins %s\nMot de passe : %s", ap_ssid, ap_pass);
-		set_button(dev_wifi_btn, "Fermer", true);
+		if (dev_wifi_asked)
+			wifi_qr_show();
+		dev_wifi_asked = 0;
+		snprintf(out, sizeof(out), "En attente d'un téléphone sur %s", ap_ssid);
+		set_button(dev_wifi_btn, "QR code", true);
+		/* the phone is in hand, not the clock: the code stays for a while */
+		if (!lv_obj_is_hidden(dev_qr_sheet) && tick_ms() - dev_qr_since < QR_IDLE_MS)
+			lv_display_trigger_activity(lv_display_get_default());
 	} else {
+		wifi_qr_hide();				/* connected, or closed */
 		kv_get(wifi_file, "ssid", ssid, sizeof(ssid));
 		kv_get(wifi_file, "ip", ip, sizeof(ip));
-		if (*ssid)
+		kv_get(wifi_ap_err, "message", why, sizeof(why));
+		if (dev_wifi_asked && (*why || tick_ms() - dev_wifi_asked > QR_WAIT_MS)) {
+			dev_wifi_failed = true;
+			dev_wifi_asked = 0;
+		}
+		if (dev_wifi_asked)
+			snprintf(out, sizeof(out), "L'horloge ouvre son propre Wi-Fi…");
+		else if (*why && (dev_wifi_failed || !*ssid))	/* an old one is no news once connected */
+			snprintf(out, sizeof(out), "Pas marché : %s", why);
+		else if (*ssid)
 			snprintf(out, sizeof(out), "%s%s%s", ssid, *ip ? " · " : "", ip);
 		else
 			snprintf(out, sizeof(out), "Pas connecté");
-		set_button(dev_wifi_btn, "Changer", true);
+		if (dev_wifi_asked)
+			set_button(dev_wifi_btn, "Patiente…", false);
+		else
+			set_button(dev_wifi_btn, *ssid ? "Changer" : "Connecter", true);
 	}
 	set_text_if(dev_wifi_text, out);
 }
@@ -4790,16 +4846,22 @@ static void update_device_usb(void)
 	lv_obj_set_hidden(dev_usb, !*state);
 	if (!strcmp(state, "charger"))
 		say = "Donne du courant à un téléphone. Jamais d'ordinateur dessus !";
+	else if (!strcmp(state, "unsure"))
+		say = "Devrait donner du courant. Jamais d'ordinateur dessus !";
+	else if (!strcmp(state, "files"))
+		say = "Branche un PC : il voit les fichiers.";
 	else if (!strcmp(state, "wait"))
 		say = "Débranche l'ordinateur, puis redémarre l'horloge.";
 	else if (!strcmp(state, "starting"))
-		say = "Vérification : pas d'ordinateur branché ?";
+		say = !strcmp(mode, "files") ? "Préparation des fichiers…" : "Vérification : pas d'ordinateur branché ?";
 	else if (!strcmp(state, "failed"))
 		say = "Chargeur n'a pas marché : revenu à PC.";
+	else if (!strcmp(state, "nofiles"))
+		say = "L'envoi de fichiers n'a pas marché : revenu à PC.";
 	else
 		say = "Pour relier l'horloge à un ordinateur";
 	set_text_if(dev_usb_text, say);
-	dev_usb_show(!strcmp(mode, "charger"));
+	dev_usb_show(mode);
 }
 
 static void update_device(lv_timer_t *t)
@@ -4886,6 +4948,9 @@ static void update_device(lv_timer_t *t)
 static void dev_leave(void)
 {
 	lv_obj_set_hidden(dev_usb_ask, true);
+	wifi_qr_hide();
+	dev_wifi_asked = 0;
+	dev_wifi_failed = false;
 	if (!strcmp(dev_pair_state, "code") || !strcmp(dev_pair_state, "searching")) {
 		agent_run("pair", "cancel");
 		dev_pair_state[0] = 0;
@@ -4907,12 +4972,14 @@ static void on_dev_pair(lv_event_t *e)
 
 static void on_dev_wifi(lv_event_t *e)
 {
-	char ap_ssid[64];
-
 	(void)e;
-	kv_get(wifi_ap_file, "ssid", ap_ssid, sizeof(ap_ssid));
-	agent_run("hotspot", *ap_ssid ? "off" : "on");
-	set_button(dev_wifi_btn, "Patiente…", false);
+	if (wifi_qr_show())
+		return;
+	unlink(wifi_ap_err);
+	dev_wifi_failed = false;
+	agent_run("hotspot", "on");
+	dev_wifi_asked = tick_ms();
+	update_device_wifi();
 }
 
 static void on_dev_update(lv_event_t *e)
@@ -4924,16 +4991,23 @@ static void on_dev_update(lv_event_t *e)
 
 /* ---- a message from the dashboard ------------------------------------------------------------
  * /run/clock/notice (text=, until=, from clock-agent): a glass banner at the top, over
- * everything, until then or a tap. */
+ * everything, until then or a tap. "Wi-Fi perdu" (hotspot.go) leads to the QR code. */
+#define NOTICE_LOST	"Wi-Fi perdu"
 static lv_obj_t *notice, *notice_text;
 static struct timespec notice_time;
 static time_t notice_until;
 
+static void open_wifi_qr(void);
+
 static void on_notice_tap(lv_event_t *e)
 {
+	bool lost = !strncmp(lv_label_get_text(notice_text), NOTICE_LOST, strlen(NOTICE_LOST));
+
 	(void)e;
 	unlink(notice_file);
 	lv_obj_set_hidden(notice, true);
+	if (lost && lv_obj_is_hidden(alarm_panel))	/* never over an alarm that rings */
+		open_wifi_qr();
 }
 
 static void update_notice(lv_timer_t *t)
@@ -6334,6 +6408,13 @@ static void open_section(int sec, bool from_clock)
 	st_open(sec);
 }
 
+/* its Wi-Fi is lost: straight to the code that joins the clock's own */
+static void open_wifi_qr(void)
+{
+	open_section(SEC_DEVICE, false);
+	wifi_qr_show();
+}
+
 /* the tiles say what's true while they show */
 static void check_tiles(lv_timer_t *t)
 {
@@ -6728,9 +6809,11 @@ static lv_obj_t *st_dev(lv_obj_t *card, const char *label, lv_obj_t **what)
 	return r;
 }
 
-/* ---- the USB port: for a computer, or to charge a phone ----
+/* ---- the USB port: for a computer, to send it files, or to charge a phone ----
  * As a charger it gives 5 V, as a computer's port does: one on the other can harm the computer's.
  * So Chargeur is asked twice, and clock-usb doesn't switch when it sees a computer. */
+static const char *const usb_modes[] = { "pc", "files", "charger" };
+
 static void usb_command(const char *mode)
 {
 	dev_usb_asked = tick_ms();
@@ -6740,24 +6823,30 @@ static void usb_command(const char *mode)
 	}
 }
 
-static void dev_usb_show(bool charger)
+static void dev_usb_show(const char *mode)
 {
-	seg_show(&seg_usb, charger);
+	int i = 2;
+
+	while (i > 0 && strcmp(mode, usb_modes[i]))
+		i--;
+	seg_show(&seg_usb, i);
 }
 
 static void on_st_usb(lv_event_t *e)
 {
-	bool charger = lv_event_get_user_data(e) != NULL;
+	int i = (int)(intptr_t)lv_event_get_user_data(e);
 
-	if (charger == (seg_usb.sel == 1))
+	if (i == seg_usb.sel)
 		return;
-	if (charger) {
+	if (!strcmp(usb_modes[i], "charger")) {
 		lv_obj_set_hidden(dev_usb_ask, false);
 		lv_obj_move_foreground(dev_usb_ask);
 		return;
 	}
-	dev_usb_show(false);
-	usb_command("pc");
+	dev_usb_show(usb_modes[i]);
+	if (!strcmp(usb_modes[i], "files"))
+		set_text_if(dev_usb_text, "Préparation des fichiers…");
+	usb_command(usb_modes[i]);
 }
 
 /* the warning's two buttons */
@@ -6766,7 +6855,7 @@ static void on_usb_answer(lv_event_t *e)
 	lv_obj_set_hidden(dev_usb_ask, true);
 	if (!lv_event_get_user_data(e))
 		return;
-	dev_usb_show(true);
+	dev_usb_show("charger");
 	set_text_if(dev_usb_text, "Vérification : pas d'ordinateur branché ?");
 	usb_command("charger");
 }
@@ -6813,9 +6902,67 @@ static void create_usb_ask(void)
 	}
 }
 
+static void on_qr_button(lv_event_t *e)
+{
+	wifi_qr_hide();
+	if (lv_event_get_user_data(e))
+		return;
+	agent_run("hotspot", "off");
+	set_button(dev_wifi_btn, "Patiente…", false);
+}
+
+static void create_wifi_qr(void)
+{
+	static const char *const steps[] = {
+		"1.  Vise-le avec l'appareil photo du téléphone, puis accepte de rejoindre le Wi-Fi.",
+		"2.  Une page s'ouvre : choisis ton Wi-Fi et tape son mot de passe.",
+	};
+	lv_obj_t *card, *l, *b;
+
+	dev_qr_sheet = box(st_sub);
+	lv_obj_set_size(dev_qr_sheet, SCREEN_W, SCREEN_H);
+	lv_obj_set_style_bg_color(dev_qr_sheet, lv_color_black(), 0);
+	lv_obj_set_style_bg_opa(dev_qr_sheet, LV_OPA_COVER, 0);
+	lv_obj_set_clickable(dev_qr_sheet, true);	/* nothing under it is touched */
+	lv_obj_set_gesture_bubble(dev_qr_sheet, false);
+	lv_obj_set_hidden(dev_qr_sheet, true);
+
+	/* black on white, with a margin: phones want both */
+	card = box(dev_qr_sheet);
+	lv_obj_set_size(card, 368, 368);
+	lv_obj_align(card, LV_ALIGN_LEFT_MID, 24, 0);
+	lv_obj_set_style_radius(card, 28, 0);
+	lv_obj_set_style_bg_color(card, lv_color_white(), 0);
+	lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+	dev_qr = lv_qrcode_create(card);
+	lv_qrcode_set_size(dev_qr, 29 * 10);
+	lv_obj_center(dev_qr);
+
+	l = text(dev_qr_sheet, f_title, LV_OPA_COVER);
+	lv_obj_set_pos(l, 416, 54);
+	lv_label_set_text(l, "Scanne ce code");
+	for (int i = 0; i < 2; i++) {
+		l = text(dev_qr_sheet, ui_font(REGULAR, 22), 235);
+		lv_obj_set_pos(l, 416, 104 + i * 94);
+		lv_obj_set_width(l, 360);
+		lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
+		lv_label_set_text(l, steps[i]);
+	}
+	dev_qr_type = text(dev_qr_sheet, ui_font(REGULAR, 18), 150);
+	lv_obj_set_pos(dev_qr_type, 416, 280);
+	lv_obj_set_width(dev_qr_type, 360);
+	lv_label_set_long_mode(dev_qr_type, LV_LABEL_LONG_MODE_WRAP);
+	for (int ok = 0; ok < 2; ok++) {
+		b = pill_button(dev_qr_sheet, ok ? "OK" : "Arrêter", 172, 64, f_body_b, on_qr_button, (void *)(intptr_t)ok);
+		lv_obj_set_pos(b, ok ? 604 : 416, 386);
+		solid(b, ok ? ST_BLUE : 0x48484a, 0xffffff);
+		lv_obj_set_style_shadow_width(b, 0, 0);
+	}
+}
+
 static void st_device(lv_obj_t *pane)
 {
-	static const char *const ports[] = { "PC", "Chargeur" };
+	static const char *const ports[] = { "PC", "Fichiers", "Chargeur" };	/* usb_modes */
 	lv_obj_t *c = st_card(pane), *r;
 
 	/* the Wi-Fi: where it's connected, and the clock's own Wi-Fi to change it from a phone */
@@ -6830,9 +6977,10 @@ static void st_device(lv_obj_t *pane)
 
 	dev_usb = st_card(pane);
 	r = st_dev(dev_usb, "Port USB", &dev_usb_text);
-	seg_make(&seg_usb, r, ports, 2, 120, on_st_usb);
+	seg_make(&seg_usb, r, ports, 3, 108, on_st_usb);
 	lv_obj_set_hidden(dev_usb, true);
 	create_usb_ask();
+	create_wifi_qr();
 
 	r = st_row(st_card(pane), "Version", NULL);
 	lv_obj_delete(lv_obj_get_child(r, 0));
@@ -7104,6 +7252,7 @@ static void init_paths(void)
 	snprintf(notice_file, sizeof(notice_file), "%s/notice", run);
 	snprintf(wifi_file, sizeof(wifi_file), "%s/wifi", run);
 	snprintf(wifi_ap_file, sizeof(wifi_ap_file), "%s/wifi-ap", run);
+	snprintf(wifi_ap_err, sizeof(wifi_ap_err), "%s/wifi-ap.error", run);
 }
 
 /* ---- the update card ------------------------------------------------------------------------ */
@@ -7738,6 +7887,8 @@ static void sim_texts(lv_obj_t *o)
 		return;
 	if (lv_obj_check_type(o, &lv_label_class) && *lv_label_get_text(o) && lv_obj_is_visible(o))
 		printf("text: %s\n", lv_label_get_text(o));
+	if (o == dev_qr && lv_obj_is_visible(o))
+		printf("text: qr %s\n", dev_qr_says);
 	for (uint32_t i = 0; i < lv_obj_get_child_count(o); i++)
 		sim_texts(lv_obj_get_child(o, i));
 }

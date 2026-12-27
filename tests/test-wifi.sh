@@ -38,11 +38,13 @@ pid=$!
 wait_for 30 test -s "$R/run/clock/wifi-ap" || fail "its own Wi-Fi didn't open"
 grep -q '^ssid=SmartClock-' "$R/run/clock/wifi-ap" && grep -Eq '^pass=[0-9]{8}$' "$R/run/clock/wifi-ap" ||
 	fail "wifi-ap: $(cat "$R/run/clock/wifi-ap")"
-grep -q 'Wi-Fi perdu' "$R/run/clock/notice" || fail "no notice on the screen"
+grep -q 'Wi-Fi perdu : touche ici' "$R/run/clock/notice" || fail "no notice on the screen"
 ok "no network: its own Wi-Fi opens ($(sed -n 's/^ssid=//p' "$R/run/clock/wifi-ap")), with a notice"
 wait_for 5 curl -fs "http://$PAGE/" -o "$T/page.html" || fail "no page"
 grep -q "Wi-Fi de l'horloge" "$T/page.html" && grep -q 'SC1-' "$T/page.html" || fail "page content"
-curl -fs "http://$PAGE/generate_204" | grep -q 'Connecter' || fail "captive check didn't get the page"
+for ask in generate_204 hotspot-detect.html connecttest.txt; do	# Android, iPhone, Windows
+	curl -fs "http://$PAGE/$ask" | grep -q 'Connecter' || fail "captive check ($ask) didn't get the page"
+done
 nets=$(curl -fs "http://$PAGE/api/networks")
 echo "$nets" | grep -q '"ssid":"NouvelleBox"' || fail "networks: $nets"
 ok "the page answers any address (sign-in pop-up) and lists the networks around"
@@ -66,6 +68,7 @@ ok "its own Wi-Fi closed once connected; the page is gone"
 CLOCK_ROOT=$R "$AGENT" hotspot on
 wait_for 6 test -s "$R/run/clock/wifi-ap" || fail "hotspot on"
 grep -q '^manual=1' "$R/run/clock/wifi-ap" || fail "not manual"
+! grep -q 'mot de passe' "$R/run/clock/notice" 2>/dev/null || fail "a banner over the QR code: $(cat "$R/run/clock/notice")"
 sleep 12
 test -s "$R/run/clock/wifi-ap" || fail "closed too soon (manual, still connected)"
 CLOCK_ROOT=$R "$AGENT" hotspot off
