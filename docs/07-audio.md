@@ -67,6 +67,14 @@ written with `i2ctransfer`, 40 writes per call.
 - Each recording starts with a short click while the ADC settles.
 - Volume is register `0x4c`: `0x30` is 0 dB, each step up is −0.5 dB.
 
+## Listening from the dashboard
+
+`clock-agent` reads the microphones with `arecord` (`hw:0,1`) for the dashboard's *À distance* page
+([`mic.go`](../dashboard/cmd/clock-agent/mic.go)): only if it's allowed on this clock (Réglages,
+Appareil: off by default), if the switch at the back is on (`/run/clock/mic`), and if the clock face is
+there to say so on the screen. Both are mixed, brought down to 16 kHz, and made up to 30 dB louder when
+it's quiet. They're closed 3 seconds after the last page stops asking. Not tried on a real clock yet.
+
 ## Volume and buttons
 
 [`clock-volume`](../rootfs-overlay/usr/local/bin/clock-volume) sets the amp's own digital

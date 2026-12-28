@@ -29,7 +29,9 @@
  *     the USB port does: clock-usb). A finger held on the clock opens the faces.
  * Swiping down, on any page, opens the control centre: the brightness (a slider, or Auto: autobright,
  * through /var/lib/clock/brightness) and the volume (clock-volume: one for the music and the alarms). A message
- * from the dashboard shows as a banner at the top (/run/clock/notice) until a tap.
+ * from the dashboard shows as a banner at the top (/run/clock/notice) until a tap. The dashboard can
+ * also touch the screen (/run/clock/touch), unless Appareil says no, and listen to the microphones, if
+ * it says yes; a sign shows meanwhile.
  *
  * While an alarm rings, Répéter / Arrêter and the volume's bar cover everything (the buttons change
  * the volume then, but only the screen snoozes or stops it); while snoozed, tapping the bell stops
@@ -173,12 +175,14 @@ static time_t sim_now;			/* the simulator's clock; 0 on the clock */
 
 /* What's chosen on the clock, in Réglages: kept in /var/lib/clock/face, as an update replaces
  * /etc/clock/clockface.conf (see save_choices) */
-static char choices_file[256], look_file[256], today_file[256];
+static char choices_file[256], look_file[256], today_file[256], touch_file[256];
 static char place_file[256], orbit_file[256];	/* for the night sky: weather.conf, and air-poll's iss.tle */
 static enum face_id face_id = FACE_LIQUID;
 static uint32_t face_colour;		/* 0: the face's own */
 static bool show_sky = true, show_rain = true, show_summary = true;
 static bool show_stars;			/* the night screen: the sky above, instead of black */
+static bool afar_ok = true;		/* the clock may be used from the dashboard */
+static bool mic_ok;			/* and its microphones listened to: only if someone said so */
 static const uint8_t star_lights[] = { 1, 2, 5 };	/* times NIGHT_CURVE's light, for it: */
 static const char *const star_light_keys[] = { "low", "medium", "high" };
 #define N_LIGHTS	3
@@ -827,14 +831,13 @@ static void pop_now(lv_obj_t *v)
 }
 
 /* A finger comes down while a view is on its way: it's there, or gone, so that the touch is for what
- * will be under the finger, never for what's leaving. For the touch screen's reader. */
-static lv_indev_state_t touched(bool down)
+ * will be under the finger, never for what's leaving. For the touch screen's reader, and the one
+ * from afar: was is whether that finger was down. */
+static lv_indev_state_t touched(bool *was, bool down)
 {
-	static bool was;
-
-	if (down && !was)
+	if (down && !*was)
 		settle();
-	was = down;
+	*was = down;
 	return down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
 }
 
@@ -2945,8 +2948,8 @@ static void save_choices(void)
 		else
 			fprintf(f, "night=%02d:%02d-%02d:%02d\n", ns_from / 60, ns_from % 60, ns_to / 60, ns_to % 60);
 	}
-	fprintf(f, "sky=%d\nrain=%d\nsummary=%d\nstars=%d\nstarlight=%s\n", show_sky, show_rain, show_summary,
-		show_stars, star_light_keys[star_light]);
+	fprintf(f, "sky=%d\nrain=%d\nsummary=%d\nstars=%d\nstarlight=%s\nremote=%d\nmic=%d\n", show_sky,
+		show_rain, show_summary, show_stars, star_light_keys[star_light], afar_ok, mic_ok);
 	if (fclose(f) == 0 && rename(tmp, choices_file) == 0)
 		stat(choices_file, &choices_st);
 	publish_look();
@@ -2967,6 +2970,8 @@ static void load_choices(void)
 	ns_to = conf_was.to;
 	show_sky = show_rain = show_summary = true;
 	show_stars = false;
+	afar_ok = true;
+	mic_ok = false;
 	star_light = 1;
 	memset(&choices_st, 0, sizeof(choices_st));
 	stat(choices_file, &choices_st);
@@ -3009,6 +3014,10 @@ static void load_choices(void)
 			show_summary = atoi(v);
 		} else if (!strcmp(line, "stars")) {
 			show_stars = atoi(v);
+		} else if (!strcmp(line, "remote")) {
+			afar_ok = atoi(v);
+		} else if (!strcmp(line, "mic")) {
+			mic_ok = atoi(v);
 		} else if (!strcmp(line, "starlight")) {
 			for (int i = 0; i < N_LIGHTS; i++)
 				if (!strcmp(v, star_light_keys[i]))
@@ -5917,6 +5926,7 @@ static void create_home(lv_obj_t *scr)
 #define ST_LINE		0x38383a
 #define ST_GREY		0x98989f
 #define ST_BLUE		0x0a84ff
+#define ST_ORANGE	0xff9f0a
 #define ST_W		PAGE_W		/* the cards' width */
 enum { SEC_FACE, SEC_BACK, SEC_SHOW, SEC_WEATHER, SEC_MORNING, SEC_NIGHT, SEC_DEVICE, N_SECS };
 static const struct {
@@ -5937,7 +5947,7 @@ struct seg {				/* a segmented control: its thumb glides to the one chosen */
 };
 static struct seg seg_glass, seg_icons, seg_dawn, seg_light, seg_usb;
 static lv_obj_t *st_snooze_v;
-static lv_obj_t *st_stars, *st_auto, *st_bright, *st_sky, *st_rain, *st_summary, *st_dawn, *st_night, *st_time_l[2];
+static lv_obj_t *st_afar, *st_mic, *st_stars, *st_auto, *st_bright, *st_sky, *st_rain, *st_summary, *st_dawn, *st_night, *st_time_l[2];
 static int st_from = 22 * 60, st_to = 7 * 60;	/* the night's hours, kept while it's off */
 
 static const uint32_t colours[] = { 0, 0xffffff, 0xff453a, 0xff9f0a, 0xffd60a, 0x30d158, 0x64d2ff, 0x3d9bff,
@@ -6338,6 +6348,8 @@ static void st_fill(void)
 	}
 	lv_obj_set_style_opa(lv_obj_get_parent(st_time_l[0]), ns_from != ns_to ? LV_OPA_COVER : 110, 0);
 	lv_obj_set_state(st_stars, LV_STATE_CHECKED, show_stars);
+	lv_obj_set_state(st_afar, LV_STATE_CHECKED, afar_ok);
+	lv_obj_set_state(st_mic, LV_STATE_CHECKED, mic_ok);
 	seg_show(&seg_light, star_light);
 	lv_obj_set_style_opa(lv_obj_get_parent(st_stars), ns_from != ns_to ? LV_OPA_COVER : 110, 0);
 	lv_obj_set_style_opa(lv_obj_get_parent(seg_light.b[0]), ns_from != ns_to && show_stars ? LV_OPA_COVER : 110, 0);
@@ -6624,6 +6636,20 @@ static void on_st_stars(lv_event_t *e)
 	show_stars = lv_obj_has_state(st_stars, LV_STATE_CHECKED);
 	save_choices();
 	st_fill();
+}
+
+static void on_st_afar(lv_event_t *e)
+{
+	(void)e;
+	afar_ok = lv_obj_has_state(st_afar, LV_STATE_CHECKED);
+	save_choices();
+}
+
+static void on_st_mic(lv_event_t *e)
+{
+	(void)e;
+	mic_ok = lv_obj_has_state(st_mic, LV_STATE_CHECKED);
+	save_choices();
 }
 
 static void on_st_light(lv_event_t *e)
@@ -6991,6 +7017,11 @@ static void st_device(lv_obj_t *pane)
 	create_usb_ask();
 	create_wifi_qr();
 
+	c = st_card(pane);
+	st_afar = st_switch(st_row(c, "Contrôle à distance", "L'écran se touche aussi depuis le tableau de bord"),
+			    on_st_afar, NULL);
+	st_mic = st_switch(st_row(c, "Écoute du micro", "Le tableau de bord peut entendre la pièce"), on_st_mic, NULL);
+
 	r = st_row(st_card(pane), "Version", NULL);
 	lv_obj_delete(lv_obj_get_child(r, 0));
 	lv_label_set_text(text(r, ui_font(REGULAR, 20), 150), "Version");
@@ -7161,8 +7192,9 @@ static void publish_look(void)
 		fprintf(f, "night=off\n");
 	else
 		fprintf(f, "night=%02d:%02d-%02d:%02d\n", ns_from / 60, ns_from % 60, ns_to / 60, ns_to % 60);
-	fprintf(f, "sky=%d\nrain=%d\nsummary=%d\nstars=%d\nstarlight=%s\npicture=%d\ncolours=", show_sky, show_rain,
-		show_summary, show_stars, star_light_keys[star_light], wallpaper != NULL);
+	fprintf(f, "sky=%d\nrain=%d\nsummary=%d\nstars=%d\nstarlight=%s\nremote=%d\nmic=%d\npicture=%d\ncolours=",
+		show_sky, show_rain, show_summary, show_stars, star_light_keys[star_light], afar_ok, mic_ok,
+		wallpaper != NULL);
 	for (i = 1; i < N_COLOURS; i++)
 		fprintf(f, "%s%06x", i > 1 ? "," : "", (unsigned)colours[i]);
 	fprintf(f, "\nbackgrounds=");
@@ -7255,6 +7287,7 @@ static void init_paths(void)
 	snprintf(wallpaper_file, sizeof(wallpaper_file), "%s/wallpaper.ppm", etc);
 	snprintf(night_file, sizeof(night_file), "%s/wallpaper-night.ppm", etc);
 	snprintf(light_file, sizeof(light_file), "%s/light", run);
+	snprintf(touch_file, sizeof(touch_file), "%s/touch", run);
 	snprintf(agent_file, sizeof(agent_file), "%s/agent", run);
 	snprintf(agent_pair_file, sizeof(agent_pair_file), "%s/agent-pair", run);
 	snprintf(agent_update_file, sizeof(agent_update_file), "%s/agent-update", run);
@@ -7827,6 +7860,229 @@ static void create_nightscreen(void)
 	lv_timer_create(update_nightscreen, 1000, NULL);
 }
 
+/* ---- used from the dashboard ------------------------------------------------------------------
+ * touch_file (/run/clock/touch), a pipe: clock-agent writes there what the finger does on the
+ * dashboard's picture of the screen ("x y down" lines), and "-" when + or - is pressed there. It's
+ * one more finger on the glass. Meanwhile a sign shows at the top, over everything: its words, then
+ * only a blue dot, above the pages. Réglages, Appareil turns all of it off.
+ * "m", every second: the microphones are listened to from there (never by default: Appareil too). The
+ * sign says so as long as it lasts, with an orange dot, whatever the settings: clock-agent sends no
+ * sound that this pipe didn't take word of. */
+#define AFAR_LOST_MS	1500	/* no word of a finger that's down: the page is closed, or the Wi-Fi lost */
+#define AFAR_LATE	4	/* more places than that waiting: the finger skips some */
+#define SIGN_Y		2
+#define SIGN_H		36
+#define SIGN_W_SMALL	30	/* around the dot, black: it shows on any background, above the pages */
+#define SIGN_H_SMALL	13
+#define SIGN_DOT	8
+#define SIGN_WORDS_MS	3000
+#define SIGN_MS		8000	/* after the last touch */
+
+#define MIC_MS		2500	/* clock-agent says it every second, while the microphones are listened to */
+
+static lv_obj_t *sign, *sign_dot, *sign_text;
+static lv_timer_t *sign_timer;		/* paused: no sign, or it's leaving */
+static uint32_t sign_from, mic_last;
+static uint32_t sign_last = -SIGN_MS - 1;	/* the last touch */
+static int32_t sign_w, sign_ws[2];	/* with its words: these, or the microphones' */
+static bool sign_small, sign_mic;
+
+static void sign_y(void *var, int32_t y)
+{
+	lv_obj_set_y(var, y);
+}
+
+/* from its words, 0, to the dot, 256 */
+static void sign_shape(void *var, int32_t t)
+{
+	(void)var;
+	lv_obj_set_size(sign, sign_w + (SIGN_W_SMALL - sign_w) * t / 256, SIGN_H + (SIGN_H_SMALL - SIGN_H) * t / 256);
+	lv_obj_set_x(sign_dot, 15 + ((SIGN_W_SMALL - SIGN_DOT) / 2 - 15) * t / 256);
+	lv_obj_set_style_opa(sign_text, LV_MAX(0, 255 - 2 * t), 0);
+	lv_obj_set_hidden(sign_text, t >= 128);
+}
+
+static void sign_gone(lv_anim_t *a)
+{
+	(void)a;
+	lv_obj_set_hidden(sign, true);
+}
+
+static void sign_says(bool mic)
+{
+	sign_mic = mic;
+	sign_w = sign_ws[mic];
+	lv_label_set_text(sign_text, mic ? "Micro écouté" : "Contrôle à distance");
+	lv_obj_set_style_bg_color(sign_dot, lv_color_hex(mic ? ST_ORANGE : ST_BLUE), 0);
+}
+
+static void on_sign_timer(lv_timer_t *t)
+{
+	uint32_t now = tick_ms();
+	bool small;
+
+	if (sign_mic && now - mic_last > MIC_MS && now - sign_last <= SIGN_MS)
+		sign_says(false);		/* not listened to any more, but still used */
+	if (sign_mic ? now - mic_last > MIC_MS : now - sign_last > SIGN_MS) {
+		lv_timer_pause(t);
+		if (lag > 1)
+			sign_gone(NULL);
+		else
+			motion(sign, sign_y, SIGN_Y, -SIGN_H, 260, 0, lv_anim_path_ease_in, sign_gone);
+		return;
+	}
+	/* what comes there is worth more than its words; the microphones' come back after */
+	small = !lv_obj_is_hidden(vol_panel) || !lv_obj_is_hidden(notice) ||
+		(!sign_mic && (sign_small || now - sign_from > SIGN_WORDS_MS));
+	if (small == sign_small)
+		return;
+	sign_small = small;
+	if (lag > 1) {
+		lv_anim_delete(&sign, sign_shape);
+		sign_shape(NULL, small ? 256 : 0);
+	} else {
+		motion(&sign, sign_shape, small ? 0 : 256, small ? 256 : 0, 340, 0, path_ios, NULL);
+	}
+}
+
+static void sign_open(bool mic, bool words)
+{
+	sign_says(mic);
+	sign_from = tick_ms();
+	sign_small = !words;
+	lv_anim_delete(&sign, sign_shape);
+	sign_shape(NULL, words ? 0 : 256);
+	lv_obj_set_hidden(sign, false);
+	if (lag > 1)
+		sign_y(sign, SIGN_Y);
+	else
+		motion(sign, sign_y, -SIGN_H, SIGN_Y, 340, 0, path_ios, NULL);
+	lv_timer_resume(sign_timer);
+}
+
+/* someone uses the clock from the dashboard: words, unless something else says it (the volume's bar) */
+static void sign_show(bool words)
+{
+	sign_last = tick_ms();
+	if (lv_timer_get_paused(sign_timer))
+		sign_open(false, words);
+}
+
+/* someone listens to its microphones, from the dashboard: said as long as it lasts */
+static void sign_heard(void)
+{
+	mic_last = tick_ms();
+	if (!sign_mic || lv_timer_get_paused(sign_timer))
+		sign_open(true, true);
+}
+
+#ifndef WEB
+static struct {
+	int fd;
+	int x[64], y[64], down[64], n;	/* heard, and yet to be done; the oldest first */
+	int at_x, at_y;
+	bool on;			/* where the finger is, and whether it's down */
+	uint32_t heard;
+} afar = { .fd = -1 };
+
+/* what clock-agent wrote: whole lines at a time, as they're shorter than what a pipe takes at once */
+static void afar_hear(void)
+{
+	char buf[1025], *line, *next, end;
+	int x, y, down;
+	ssize_t n;
+
+	while ((n = read(afar.fd, buf, sizeof(buf) - 1)) > 0) {
+		buf[n] = 0;
+		for (line = buf; *line; line = next) {
+			next = strchr(line, '\n');
+			next = next ? next + 1 : line + strlen(line);
+			if (*line == 'm') {
+				sign_heard();
+			} else if (!afar_ok) {
+				continue;
+			} else if (*line == '-') {
+				sign_show(false);
+			} else if (sscanf(line, "%d %d %d%c", &x, &y, &down, &end) == 4 && end == '\n' && x >= 0 &&
+				   x < SCREEN_W && y >= 0 && y < SCREEN_H && (down == 0 || down == 1) &&
+				   afar.n < (int)(sizeof(afar.x) / sizeof(afar.x[0]))) {
+				afar.x[afar.n] = x;
+				afar.y[afar.n] = y;
+				afar.down[afar.n++] = down;
+				afar.heard = tick_ms();
+				sign_show(true);
+			}
+		}
+	}
+}
+
+static void afar_next(void)
+{
+	afar.n--;
+	memmove(afar.x, afar.x + 1, afar.n * sizeof(afar.x[0]));
+	memmove(afar.y, afar.y + 1, afar.n * sizeof(afar.y[0]));
+	memmove(afar.down, afar.down + 1, afar.n * sizeof(afar.down[0]));
+}
+
+/* The page sends the finger's places as fast as LVGL reads them, and the network brings them by
+ * bunches: one at a time, so that what slides under it slides evenly. When it's late it skips
+ * places, but never where the finger comes down or goes up. */
+static void afar_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
+{
+	static bool was;
+
+	afar_hear();
+	while (afar.n > AFAR_LATE && afar.down[0] == afar.on && afar.down[1] == afar.on)
+		afar_next();
+	if (afar.n) {
+		afar.at_x = afar.x[0];
+		afar.at_y = afar.y[0];
+		afar.on = afar.down[0];
+		afar_next();
+	} else if (afar.on && (tick_ms() - afar.heard > AFAR_LOST_MS || !afar_ok)) {
+		afar.on = false;
+		lv_indev_wait_release(indev);	/* lifted, but it's no tap */
+	}
+	data->point.x = afar.at_x;
+	data->point.y = afar.at_y;
+	data->state = touched(&was, afar.on);
+}
+#endif
+
+static void create_afar(void)
+{
+	sign = box(lv_layer_sys());		/* above the night screen too; touches go through it */
+	lv_obj_set_align(sign, LV_ALIGN_TOP_MID);
+	lv_obj_set_style_radius(sign, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_bg_color(sign, lv_color_hex(0x101012), 0);
+	lv_obj_set_style_bg_opa(sign, LV_OPA_COVER, 0);
+	sign_dot = box(sign);
+	lv_obj_set_size(sign_dot, SIGN_DOT, SIGN_DOT);
+	lv_obj_set_align(sign_dot, LV_ALIGN_LEFT_MID);
+	lv_obj_set_style_radius(sign_dot, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_bg_color(sign_dot, lv_color_hex(ST_BLUE), 0);
+	lv_obj_set_style_bg_opa(sign_dot, LV_OPA_COVER, 0);
+	sign_text = text(sign, f_small, LV_OPA_COVER);
+	lv_obj_align(sign_text, LV_ALIGN_LEFT_MID, 15 + SIGN_DOT + 9, 0);
+	for (int i = 0; i < 2; i++) {
+		sign_says(i);
+		lv_obj_update_layout(sign);
+		sign_ws[i] = 15 + SIGN_DOT + 9 + lv_obj_get_width(sign_text) + 18;
+	}
+	lv_obj_set_hidden(sign, true);
+	sign_timer = lv_timer_create(on_sign_timer, 100, NULL);
+	lv_timer_pause(sign_timer);
+#ifndef WEB
+	unlink(touch_file);
+	if (mkfifo(touch_file, 0600) == 0 && (afar.fd = open(touch_file, O_RDWR | O_NONBLOCK | O_CLOEXEC)) >= 0) {
+		lv_indev_t *finger = lv_indev_create();
+
+		lv_indev_set_type(finger, LV_INDEV_TYPE_POINTER);
+		lv_indev_set_read_cb(finger, afar_read_cb);
+	}
+#endif
+}
+
 #ifdef SIM
 /* a finger, for the tests */
 static lv_point_t sim_at;
@@ -7834,9 +8090,11 @@ static bool sim_down;
 
 static void sim_touch_cb(lv_indev_t *indev, lv_indev_data_t *data)
 {
+	static bool was;
+
 	(void)indev;
 	data->point = sim_at;
-	data->state = touched(sim_down);
+	data->state = touched(&was, sim_down);
 }
 
 static void sim_wait(uint32_t ms)
@@ -7851,7 +8109,7 @@ static void sim_wait(uint32_t ms)
 
 /* SIM_TOUCH="400,300 100,200>600,200 100,200~600,200 400,200!": taps, swipes from one point to another,
  * ones so quick that the finger is only seen again where it lifts, and a finger that stays; SIM_TOUCH_MS:
- * how long after each before the next (500) */
+ * how long after each before the next (500). "=2000": only wait, that long, for a finger from afar */
 static void sim_touch(const char *todo)
 {
 	static lv_indev_t *finger;
@@ -7861,6 +8119,10 @@ static void sim_touch(const char *todo)
 		finger = lv_indev_create();
 		lv_indev_set_type(finger, LV_INDEV_TYPE_POINTER);
 		lv_indev_set_read_cb(finger, sim_touch_cb);
+	}
+	if (sscanf(todo, " =%d", &n) == 1) {
+		sim_wait(n);
+		return;
 	}
 	for (; sscanf(todo, " %d,%d%n", &x1, &y1, &n) == 2; todo += n) {
 		sim_at.x = x1;
@@ -8100,6 +8362,7 @@ static void sim_run(void)
 			top = ns_panel;
 		if (top)
 			sim_texts(top);
+		sim_texts(lv_layer_sys());	/* over everything */
 	}
 	/* SIM_PAGE_X: the view's page part-way in, at that x (the clock beside it) */
 	if (getenv("SIM_PAGE_X")) {
@@ -8239,10 +8502,17 @@ static void sim_run(void)
 #ifdef WEB
 static void touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
 {
+	static bool was;
+
 	(void)indev;
+	if (web_afar && afar_ok)
+		sign_show(true);
+	web_afar = false;
+	if (web_mic)
+		sign_heard();
 	data->point.x = web_x;
 	data->point.y = web_y;
-	data->state = touched(web_down || web_tapped);
+	data->state = touched(&was, web_down || web_tapped);
 	web_tapped = false;
 }
 #elif !defined(SIM)
@@ -8255,6 +8525,7 @@ static int touch_x, touch_y, touch_down, touch_tapped;
  */
 static void touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
 {
+	static bool was;
 	struct input_event ev[16];
 	ssize_t n;
 	int i, sx, sy;
@@ -8278,7 +8549,7 @@ static void touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
 	sy = SCREEN_H - 1 - touch_x;
 	data->point.x = sx < 0 ? 0 : sx >= SCREEN_W ? SCREEN_W - 1 : sx;
 	data->point.y = sy < 0 ? 0 : sy >= SCREEN_H ? SCREEN_H - 1 : sy;
-	data->state = touched(touch_down || touch_tapped);
+	data->state = touched(&was, touch_down || touch_tapped);
 	touch_tapped = 0;
 }
 
@@ -8465,6 +8736,7 @@ int main(int argc, char **argv)
 	lv_timer_create(update_media, 500, NULL);
 	create_update_card();		/* above everything */
 	create_nightscreen();		/* last: it reads the alarm's state and the update card */
+	create_afar();
 	publish_look();
 	lv_timer_create(watch_choices, 500, NULL);
 

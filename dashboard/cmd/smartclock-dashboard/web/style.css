@@ -205,3 +205,33 @@ ol { margin: 0; padding-left: 20px; }
 .w-site { margin-bottom: 8px; flex-wrap: nowrap; }
 .w-site input[type=text] { flex: 1 1 140px; min-width: 0; }
 .w-site input[type=number] { width: 80px; flex: none; }
+
+/* a clock used from afar: its live screen, in the same drawing, and its two buttons */
+.face-live { display: block; width: 100%; aspect-ratio: 5 / 3; background: #000; border-radius: 2px; touch-action: none; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.face-live.off { cursor: default; touch-action: auto; }
+.live-msg { position: absolute; inset: 0; display: grid; place-content: center; padding: 10%; text-align: center; color: #ddd; background: rgb(0 0 0 / .6); pointer-events: none; }
+.keys { display: flex; justify-content: center; gap: 16px; margin-top: 14px; }
+.keys [data-key] { width: 84px; height: 48px; border-radius: 24px; font-size: 24px; line-height: 1; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+#shrink { display: none; }
+.afar .between, .row.nowrap { flex-wrap: nowrap; }
+.level { flex: 1; height: 8px; border-radius: 4px; overflow: hidden; background: var(--line); }
+.level i { display: block; height: 100%; border-radius: 4px; background: #ff9f0a; transform: scaleX(0); transform-origin: 0 50%; transition: transform .12s linear; }
+.afar label.check { display: flex; margin: 0 0 10px; }
+/* the whole window: for a phone, held sideways */
+body.still { overflow: hidden; }
+.stage.big { position: fixed; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center; gap: 12px; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); background: #000; }
+.stage.big .device, .stage.big .bezel { padding: 0; border-radius: 0; background: none; }
+.stage.big .device { width: min(100vw - 100px, 100dvh * 5 / 3); }
+.stage.big .keys { flex-direction: column-reverse; margin: 0; width: 84px; }
+.stage.big .keys button { width: 84px; background: #1c1c1e; border-color: #3a3a3c; color: #fff; }
+.stage.big #shrink { display: block; order: 1; height: 44px; border-radius: 22px; }
+@media (orientation: portrait) {
+  .stage.big { flex-direction: column; }
+  .stage.big .device { width: 100vw; }
+  .stage.big .keys { flex-direction: row; width: auto; }
+}
+@media (max-width: 640px) {
+  .afar .panel { padding: 12px; }
+  .afar .device { padding: 0; background: none; border-radius: 0; }
+  .afar .bezel { padding: 0; border-radius: 6px; overflow: hidden; }
+}

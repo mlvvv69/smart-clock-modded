@@ -1,12 +1,12 @@
 <p align="center"><img src="docs/logo/logo-256.png" width="160" alt="Logo"></p>
 
-# 🔄 NOUVEAU : LE SITE SE MET À JOUR TOUT SEUL, DANS SON ONGLET « SITE »
+# 👆 NOUVEAU : CONTRÔLE TON HORLOGE À DISTANCE, DEPUIS LE SITE
 
-# 📊 Une vraie barre d'envoi : la zone se remplit pendant que le fichier part
+# 📱 Son écran en direct, à toucher depuis un ordinateur ou un téléphone
 
-# 🟣 Mes fonds d'écran : néon violet le jour, néon sombre la nuit
+# 🎙️ Écoute son micro, si tu l'autorises : l'horloge le dit tant que ça dure
 
-![L'onglet Site, pendant l'envoi d'une mise à jour](docs/images/tableau-site.jpg)
+![L'onglet À distance, pendant l'écoute du micro](docs/images/tableau-a-distance.jpg)
 
 ---
 
@@ -47,6 +47,7 @@ sans Internet, et un tableau de bord sur le serveur de la maison pour tout régl
 | **Bilan du matin** | Quand on arrête le réveil : la météo du jour et quoi prendre (parapluie, manteau), lever et coucher du soleil, lune, temps de demain et prochain jour férié. |
 | **Minuteur et sieste** | Un onglet pour les deux : minuteur (molettes ou 1 à 30 min, +1 min, pause), compte à rebours sur l'accueil, écran « Minuteur terminé » ; sieste de 10 min à 1 h qui sonne comme un réveil. |
 | **Tableau de bord** | Un programme pour ZimaOS (ou tout serveur) : voir l'écran en direct, choisir le cadran, sa couleur et le fond d'écran, régler réveils, luminosité, volume et sonneries, envoyer ses photos, envoyer un message, mettre à jour, plusieurs horloges. Il se met aussi à jour lui-même : on dépose le fichier, il l'essaie, l'installe et redémarre tout seul. Voir [dashboard/LISEZMOI.md](dashboard/LISEZMOI.md). |
+| **Contrôle à distance** | Dans le tableau de bord, onglet *À distance* : l'écran de l'horloge en direct, à toucher, glisser ou garder appuyé comme si on était devant, à la souris ou au doigt depuis un téléphone, avec les touches **+** et **−**. Un petit signe s'affiche sur l'horloge pendant ce temps, et chaque horloge peut l'interdire (Réglages › Appareil). Si on l'autorise, on entend aussi la pièce par ses **micros** : l'horloge affiche « Micro écouté » tant que ça dure, et son interrupteur, derrière, les coupe. Pas encore essayé sur une vraie horloge. |
 | **Simulateur** | Dans le tableau de bord : essayer une mise à jour avant de l'installer, sur une horloge virtuelle qui fait tourner son vrai écran, à la souris, avec l'heure et la météo qu'on veut. |
 | **Mises à jour sûres** | Depuis le tableau de bord, avec une barre de progression en verre sur l'horloge, retour à la version précédente, et **vérification après redémarrage** : si l'horloge ne redémarre pas correctement 3 fois, l'ancienne version revient toute seule. |
 | **Mode secours** | Si le cadran plante en boucle, un écran de secours affiche l'adresse, le Wi-Fi et comment réparer. |
@@ -163,7 +164,7 @@ L'aube, 25 min, 10 min puis 1 min avant le réveil :
 | ![](docs/images/cadran-previsions.png) | ![](docs/images/cadran-centre.png) |
 | **Minuteur** | **Sieste** |
 | ![](docs/images/cadran-minuteur-en-cours.png) | ![](docs/images/cadran-sieste.png) |
-| **Volume** | **Réglages › Appareil : Wi-Fi, tableau de bord, mises à jour, port USB** |
+| **Volume** | **Réglages › Appareil : Wi-Fi, tableau de bord, mises à jour, port USB, contrôle à distance** |
 | ![](docs/images/cadran-volume.png) | ![](docs/images/cadran-appareil.png) |
 | **Écran de nuit (22 h – 7 h, luminosité au plus bas)** | **Mise à jour en cours** |
 | ![](docs/images/cadran-ecran-nuit.png) | ![](docs/images/cadran-mise-a-jour.png) |
@@ -194,6 +195,8 @@ réseau. Les images viennent d'un tableau de bord de démonstration avec des hor
 | ![](docs/images/tableau-fonds-sonneries.jpg) | ![](docs/images/tableau-systeme-wifi.jpg) |
 | **Le simulateur** | **Mettre à jour le site** |
 | ![](docs/images/tableau-simulateur.jpg) | ![](docs/images/tableau-site.jpg) |
+| **Contrôler à distance, et écouter le micro** | |
+| ![](docs/images/tableau-a-distance.jpg) | |
 
 ## Installer
 

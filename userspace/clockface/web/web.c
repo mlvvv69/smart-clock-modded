@@ -44,7 +44,7 @@
 uint32_t web_px[WEB_W * WEB_H_];
 bool web_drawn;
 int web_x, web_y;
-bool web_down, web_tapped;
+bool web_down, web_tapped, web_afar, web_mic;
 static char buf[SIM_BUF];
 
 /* C++'s new, when there's no memory left (ThorVG): built without exceptions, it stops there */
@@ -849,6 +849,8 @@ EXPORT("sim_light") int sim_light(void)
  *   station          the same, and the space station coming over
  *   buttons          + and - on the clock, held for 2 seconds
  *   wifi on|off      the Wi-Fi is found again, or lost (and the clock opens its own)
+ *   remote           someone uses the clock from the dashboard: its sign
+ *   mic on|off       someone listens to its microphones from there: its sign too
  */
 EXPORT("sim_do") int sim_do(void)
 {
@@ -902,6 +904,14 @@ EXPORT("sim_do") int sim_do(void)
 	}
 	if (!strcmp(what, "buttons")) {
 		usb_button();
+		return 1;
+	}
+	if (!strcmp(what, "remote")) {
+		web_afar = true;
+		return 1;
+	}
+	if (!strcmp(what, "mic")) {
+		web_mic = !strcmp(arg, "on");
 		return 1;
 	}
 	if (!strcmp(what, "timer") && atoi(arg) > 0) {

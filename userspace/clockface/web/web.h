@@ -21,6 +21,8 @@ extern uint32_t web_px[WEB_W * WEB_H_];	/* the screen: R, G, B, A bytes, as a ca
 extern bool web_drawn;			/* it changed since sim_frame() last looked */
 extern int web_x, web_y;		/* the finger */
 extern bool web_down, web_tapped;	/* tapped: down since it was last read */
+extern bool web_afar;			/* as if someone had just used the clock from the dashboard */
+extern bool web_mic;			/* as if someone listened to its microphones from there */
 
 int web_exec(const char *path, const char *arg0, ...);
 struct tm *web_localtime_r(const time_t *t, struct tm *tm);

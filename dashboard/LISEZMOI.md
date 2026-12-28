@@ -12,6 +12,8 @@ sous Linux :
   le volume (le même pour la musique et les réveils), le Bluetooth visible ou caché, tes photos en fond d'écran (jour et nuit, n'importe
   quelle image : recadrée en 800 × 480 ; celle du jour s'affiche aussitôt), les sonneries (WAV ou MP3), le nom, redémarrer le cadran ou
   l'horloge, les journaux, l'historique, la dissociation ;
+- **le contrôle à distance** (onglet *À distance*) : son écran en direct, à toucher comme si tu
+  étais devant, ses touches + et −, et, si tu l'autorises, ce qu'entendent ses micros (voir plus bas) ;
 - **le cadran** (onglet *Cadran*) : les 12 cadrans et leur couleur, les 18 fonds d'écran, le
   verre, les icônes, l'annonce de la pluie, le fond animé des prévisions, le bilan du matin,
   les heures de l'écran de nuit et son ciel étoilé. L'horloge change en moins d'une seconde, et ce qu'on règle sur
@@ -50,6 +52,8 @@ Touche l'écran, puis l'onglet **Réglages** en bas à droite, puis **Appareil**
 - **Associer** : l'horloge trouve le tableau de bord sur le réseau toute seule et affiche un
   code ; tape-le sur la page *Associer* du tableau de bord ;
 - **Rechercher** / **Installer** : les mises à jour ;
+- **Contrôle à distance** : à couper si tu ne veux pas que l'écran se touche depuis le tableau
+  de bord ; **Écoute du micro** : coupée tant que tu ne l'as pas permise ;
 - en bas, la version et le numéro de série.
 
 Un message envoyé depuis le tableau de bord s'affiche en haut de l'écran ; un toucher le fait
@@ -212,13 +216,43 @@ Un paquet ne contient que les fichiers du projet (`/usr/local`, `/etc/clock`, `/
 les fonds d'écran ou les sonneries de chaque horloge, qui se gèrent depuis le tableau de bord.
 S'il faut un paquet Alpine en plus, l'horloge l'installe elle-même.
 
+## Contrôler une horloge à distance
+
+Onglet *À distance* de l'horloge (ou *Contrôler*, dans *Général*). L'image suit son écran, plusieurs
+fois par seconde quand il bouge. Clique, glisse ou reste appuyé dessus : l'horloge fait comme avec un
+doigt posé sur son écran. **+** et **−** font ce que font ses touches. Sur un téléphone, *Agrandir* et
+tourne-le : l'écran de l'horloge le remplit.
+
+- Pendant ce temps, l'horloge affiche « Contrôle à distance » en haut de son écran, puis seulement un
+  point bleu ; il part 8 secondes après le dernier toucher.
+- *Contrôler l'écran* (à droite, *Autorisations*) est propre à chaque horloge, et se change aussi sur
+  elle (Réglages › Appareil). Interdit, l'écran se regarde encore, mais ne se touche plus.
+- Rien n'est possible si l'horloge est éteinte ou sans Wi-Fi.
+- L'horloge n'envoie des images que si la page est ouverte et que son écran change, et jamais plus d'un
+  tiers d'un de ses quatre cœurs n'y passe.
+- Si la page se ferme ou si le Wi-Fi coupe pendant que tu appuies, l'horloge lâche le doigt au bout
+  d'une seconde et demie, sans que ça compte comme un appui.
+- Hors de chez toi : par Tailscale, jamais en ouvrant le port sur Internet (voir *Sécurité*).
+
+**Écouter le micro.** L'horloge a deux micros. *Écouter* fait entendre la pièce, avec environ une
+demi-seconde de retard ; les sons faibles sont remontés.
+
+- Coupé au départ : coche *Écouter le micro* dans *Autorisations*, horloge par horloge (ou *Écoute du
+  micro* sur l'horloge, dans Réglages › Appareil).
+- Tant que quelqu'un écoute, l'horloge affiche **« Micro écouté »** avec un point orange. Ça ne se
+  désactive pas : si elle ne peut pas l'afficher, elle n'envoie aucun son. Préviens quand même les
+  autres : écouter des gens à leur insu est interdit par la loi.
+- L'interrupteur à l'arrière de l'horloge a le dernier mot : sur « coupé », rien ne s'entend.
+- Rien n'est enregistré. Les micros se ferment 3 secondes après que tu as arrêté ou quitté la page.
+- Dans la même pièce que l'horloge, mets un casque : sinon le son tourne en rond et ça siffle.
+
 ## Essayer une version dans le simulateur
 
 La page *Simulateur* fait tourner dans le navigateur le même programme que l'horloge (le
 cadran, construit une deuxième fois pour le navigateur et rangé dans le paquet). La souris
 remplace le doigt : tout ce qui se touche sur l'horloge se touche ici, réglages compris. À
 côté : l'heure (ou une minute par seconde), la météo, un réveil qui sonne, le lever du jour,
-la musique, le Wi-Fi perdu puis retrouvé. *Redémarrer* repart de zéro. Si le cadran plante, la
+la musique, le Wi-Fi perdu puis retrouvé, les signes du contrôle à distance et du micro. *Redémarrer* repart de zéro. Si le cadran plante, la
 page le dit.
 
 Rien n'est envoyé aux horloges, et rien n'en vient : la météo, la musique, les réveils et le
@@ -304,6 +338,11 @@ puis reconstruis et réinstalle (`tools/mkrootfs.sh` le copie dans `/etc/clock/`
   `userspace/clockface/web/web.c`, qui joue les autres programmes de l'horloge (réveils, météo,
   musique) et décrit ce que les deux se disent. Le module n'a accès ni au réseau ni à la page.
 - `internal/proto` : ce qu'ils partagent (ports 8780, 8781/UDP et 8790, signatures).
+- Le contrôle à distance : `web/remote.js` (le doigt, envoyé par petits paquets, dans l'ordre), côté
+  horloge `remote.go` (`GET /live`, `POST /touch`, `POST /button`), et le cadran, qui lit les touchers
+  dans `/run/clock/touch` (`afar_read_cb` dans `main.c`). Le micro : `mic.go` (`GET /mic`, 16 kHz, par
+  `arecord` sur `hw:0,1`), joué par `listenTo` dans `web/app.js`. Tests : `sh tests/test-remote.sh` (Node ou un
+  Mac), `go test ./cmd/clock-agent`, `sh tests/test-dashboard.sh` et `sh tests/test-face.sh`.
 - Le widget iPhone : `widget.go` (ce que lit le téléphone, `GET /api/widget`) et `web/widget.js` (le
   script pour Scriptable). Test : `go test ./cmd/smartclock-dashboard` dans `dashboard/`.
 - La page *Site* : `site.go`. Le programme se remplace lui-même et devient le nouveau (`exec`), sans

@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/color"
 	"image/png"
 	"io"
 	"log"
@@ -87,6 +86,10 @@ func serve() error {
 	}
 	handle("GET /status", apiStatus)
 	handle("GET /screenshot", apiScreenshot)
+	handle("GET /live", apiLive)
+	handle("POST /touch", apiTouch)
+	handle("GET /mic", apiMic)
+	handle("POST /button", apiButton)
 	handle("POST /brightness", apiBrightness)
 	handle("POST /volume", apiVolume)
 	handle("POST /alarm", apiAlarm)
@@ -382,30 +385,14 @@ func wifiLink() (string, int) {
 	return ssid, signal
 }
 
-// the screen as a PNG: the framebuffer is 480 x 800, turned (screen column = framebuffer
-// row), bytes R, G, B, X
+// the screen as a PNG, every pixel as it is
 func apiScreenshot(w http.ResponseWriter, r *http.Request, b []byte) (any, error) {
-	stride := atoi(readTrim("/sys/class/graphics/fb0/stride"))
-	if stride == 0 {
-		stride = 480 * 4
-	}
-	f, err := os.Open(p("/dev/fb0"))
+	fb, stride, err := readScreen(nil)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	fb := make([]byte, stride*screenW)
-	if _, err := io.ReadFull(f, fb); err != nil {
-		return nil, err
-	}
 	img := image.NewRGBA(image.Rect(0, 0, screenW, screenH))
-	for sx := 0; sx < screenW; sx++ {
-		row := fb[sx*stride:]
-		for sy := 0; sy < screenH; sy++ {
-			o := (screenH - 1 - sy) * 4
-			img.SetRGBA(sx, sy, color.RGBA{row[o], row[o+1], row[o+2], 255})
-		}
-	}
+	picture(fb, stride, img)
 	w.Header().Set("Content-Type", "image/png")
 	return nil, png.Encode(w, img)
 }

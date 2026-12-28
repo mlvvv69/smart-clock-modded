@@ -9,7 +9,8 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const DAYS = { Every_day: "Tous les jours", Weekdays: "En semaine", Weekends: "Le week-end", Once: "Une fois" };
 let timers = [];
 function every(ms, fn) { timers.push(setInterval(fn, ms)); }
-function clearTimers() { timers.forEach(clearInterval); timers = []; }
+let leaving = new AbortController(); // what the page is waiting for is dropped as it's left
+function clearTimers() { timers.forEach(clearInterval); timers = []; leaving.abort(); leaving = new AbortController(); }
 
 function toast(msg, bad = false) {
   const t = $("#toast");
@@ -269,7 +270,7 @@ async function pagePair() {
 }
 
 // ---- one clock ------------------------------------------------------------------------------
-const TABS = [["overview", "Général"], ["look", "Cadran"], ["alarms", "Réveils"], ["screen", "Écran et son"], ["custom", "Fonds et sonneries"], ["updates", "Mises à jour"], ["system", "Système"]];
+const TABS = [["overview", "Général"], ["remote", "À distance"], ["look", "Cadran"], ["alarms", "Réveils"], ["screen", "Écran et son"], ["custom", "Fonds et sonneries"], ["updates", "Mises à jour"], ["system", "Système"]];
 async function pageClock(serial, tab = "overview") {
   serial = decodeURIComponent(serial);
   const clocks = await api("GET", "/api/clocks");
@@ -292,7 +293,7 @@ async function pageClock(serial, tab = "overview") {
     if (tab === "system") tabSystem(c, null);
     return;
   }
-  ({ overview: tabOverview, look: tabLook, alarms: tabAlarms, screen: tabScreen, custom: tabCustom, updates: tabUpdates, system: tabSystem }[tab] || tabOverview)(c, s);
+  ({ overview: tabOverview, remote: tabRemote, look: tabLook, alarms: tabAlarms, screen: tabScreen, custom: tabCustom, updates: tabUpdates, system: tabSystem }[tab] || tabOverview)(c, s);
 }
 
 async function shot(serial, img) {
@@ -302,6 +303,84 @@ async function shot(serial, img) {
     img.src = URL.createObjectURL(await r.blob());
     if (old.startsWith("blob:")) URL.revokeObjectURL(old);
   } catch { }
+}
+// The clock's screen, live, on a canvas: each picture is asked for once the one before is drawn, and
+// the clock only answers when its screen has changed. says("") when it's fine, else what's wrong.
+async function liveScreen(serial, canvas, says) {
+  const ctx = canvas.getContext("2d"), signal = leaving.signal;
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  let last = "";
+  while (canvas.isConnected && !signal.aborted) {
+    if (document.hidden) { await wait(500); continue; } // nobody looks: the clock has nothing to do
+    try {
+      const r = await fetch(`/api/clocks/${encodeURIComponent(serial)}/agent/live?last=${last}`, { signal });
+      if (r.status === 401) return void (location.hash = "#/login");
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
+      const pic = await r.blob();
+      if (pic.size) {
+        const bmp = await createImageBitmap(pic);
+        ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+        bmp.close();
+      }
+      last = r.headers.get("X-Picture") || "";
+      says("");
+    } catch (e) {
+      if (signal.aborted) return;
+      last = "";
+      says(e instanceof TypeError ? "Le site ne répond pas." : e.message);
+      await wait(2000);
+    }
+  }
+}
+// What the clock's microphones hear, played piece after piece until the function it gives is called,
+// or the page left: the clock closes them by itself when nobody asks for more. To be called from a
+// click (browsers want one before any sound). level(0 to 1); says(what's wrong, or ""); over(why):
+// the clock doesn't want to, or can't.
+function listenTo(serial, { level, says, over }) {
+  const RATE = 16000, Ctx = window.AudioContext || window.webkitAudioContext;
+  if (navigator.audioSession) navigator.audioSession.type = "playback"; // an iPhone set to silent plays it too
+  let ctx;
+  try { ctx = new Ctx({ sampleRate: RATE }); } catch { ctx = new Ctx(); }
+  ctx.resume();
+  const stop = new AbortController(), signal = stop.signal, line = new SoundLine();
+  const end = () => { if (!signal.aborted) { stop.abort(); ctx.close(); } };
+  leaving.signal.addEventListener("abort", end);
+  (async () => {
+    for (let from = ""; !signal.aborted;) {
+      try {
+        const r = await fetch(`/api/clocks/${encodeURIComponent(serial)}/agent/mic?from=${from}`, { signal });
+        if (r.status === 401) { end(); return void (location.hash = "#/login"); }
+        if (!r.ok) {
+          const why = (await r.json().catch(() => ({}))).error || r.statusText;
+          if (r.status !== 400) throw new Error(why);
+          end();
+          return void over(why);
+        }
+        const pcm = new Int16Array(await r.arrayBuffer());
+        from = r.headers.get("X-Sound") || "";
+        if (signal.aborted || !pcm.length) continue;
+        const piece = ctx.createBuffer(1, pcm.length, RATE), out = piece.getChannelData(0);
+        let power = 0;
+        for (let i = 0; i < pcm.length; i++) { out[i] = pcm[i] / 32768; power += out[i] * out[i]; }
+        level(Math.max(0, Math.min(1, 1 + Math.log10(power / pcm.length + 1e-9) / 5))); // -50 dB to 0
+        const at = line.place(ctx.currentTime, piece.duration);
+        if (at !== null) {
+          const s = ctx.createBufferSource();
+          s.buffer = piece;
+          s.connect(ctx.destination);
+          s.start(at);
+        }
+        says("");
+      } catch (e) {
+        if (signal.aborted) return;
+        from = "";
+        level(0);
+        says(e instanceof TypeError ? "Le site ne répond pas : nouvel essai…" : `${e.message} : nouvel essai…`);
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+    }
+  })();
+  return end;
 }
 const kv = (pairs) => `<dl class="kv">${pairs.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v ?? "—")}</dd>`).join("")}</dl>`;
 function btText(b) {
@@ -326,7 +405,7 @@ function tabOverview(c, s) {
   $("#tab").innerHTML = `${rescuePanel(c, s)}<div class="cols">
     <div class="panel"><h2>Écran</h2>
       <img class="screen" id="shot" alt="Écran de l'horloge">
-      <div class="row between"><div class="row"><button id="refresh">Actualiser</button><button id="find">Faire sonner</button></div>
+      <div class="row between"><div class="row">${canRemote(s) ? `<button class="primary" id="control">Contrôler</button>` : ""}<button id="refresh">Actualiser</button><button id="find">Faire sonner</button></div>
       <label class="check muted"><input type="checkbox" id="live"> Actualiser toutes les 3 s</label></div></div>
     <div class="panel"><h2>Message</h2>
       <textarea id="msg" maxlength="140"></textarea>
@@ -347,9 +426,127 @@ function tabOverview(c, s) {
   shot(c.serial, img);
   $("#refresh").onclick = () => shot(c.serial, img);
   $("#live").onchange = (e) => { clearTimers(); if (e.target.checked) every(3000, () => shot(c.serial, img)); };
+  if ($("#control")) $("#control").onclick = () => (location.hash = `#/clock/${encodeURIComponent(c.serial)}/remote`);
   $("#find").onclick = () => act(() => agent(c.serial, "POST", "/find"), "L'horloge sonne");
   $("#send").onclick = () => act(() => agent(c.serial, "POST", "/notice", { text: $("#msg").value, seconds: +$("#msg-time").value }), "Message affiché").then(() => setTimeout(() => shot(c.serial, img), 1500));
   $("#clear").onclick = () => act(() => agent(c.serial, "POST", "/notice", { text: "" }), "Message effacé");
+}
+
+// ---- used from afar --------------------------------------------------------------------------------
+// Its screen, live; the mouse, or a finger, on it does what a finger does on the clock (RemoteFinger, in
+// remote.js), and its two buttons. The clock can forbid it, here or in its own Réglages: then it can
+// still be watched.
+const canRemote = (s) => !!s.look && s.look.remote !== undefined;
+function tabRemote(c, s) {
+  if (!canRemote(s)) {
+    $("#tab").innerHTML = `${rescuePanel(c, s)}<div class="panel"><p>Cette horloge ne peut pas encore se contrôler d'ici.</p>
+      <p class="muted">Installe d'abord sa dernière <a href="#/clock/${encodeURIComponent(c.serial)}/updates">mise à jour</a>.</p></div>`;
+    bindRescue(c);
+    return;
+  }
+  const hasMic = s.look.mic !== undefined;
+  $("#tab").innerHTML = `${rescuePanel(c, s)}<div class="sim afar">
+    <div class="panel"><div class="stage"><div class="device"><div class="bezel"><canvas class="face-live" id="live" width="800" height="480" aria-label="Écran de l'horloge"></canvas><div class="live-msg" id="live-msg">Connexion…</div></div></div>
+        <div class="keys"><button data-key="down" aria-label="Volume moins">−</button><button data-key="up" aria-label="Volume plus">+</button><button id="shrink">Fermer</button></div></div>
+      <div class="row between"><p class="muted small" id="live-hint"></p><button class="small" id="grow">Agrandir</button></div></div>
+    <div class="panel">${hasMic ? `<h2>Micro</h2>
+      <div class="row nowrap"><button id="hear"></button><div class="level" aria-hidden="true"><i></i></div></div>
+      <p class="muted small" id="hear-hint"></p>` : ""}
+      <h2>Autorisations</h2>
+      <label class="check"><input type="checkbox" id="allow"> Contrôler l'écran</label>
+      ${hasMic ? `<label class="check"><input type="checkbox" id="allow-mic"> Écouter le micro</label>` : ""}
+      <p class="muted small">Propres à « ${esc(c.name)} ». Se changent aussi sur l'horloge : Réglages, Appareil.</p>
+      <p class="muted small">L'horloge l'affiche en haut de son écran : un point bleu quand tu la contrôles${hasMic ? ", « Micro écouté » et un point orange tant que tu écoutes" : ""}.</p></div></div>`;
+  bindRescue(c);
+  const canvas = $("#live"), msg = $("#live-msg"), allow = $("#allow"), stage = $(".stage"), keys = $$("[data-key]");
+  let allowed = s.look.remote, micAllowed = s.look.mic, quiet = null; // quiet(): stops listening
+  const hear = $("#hear"), allowMic = $("#allow-mic");
+  const showMic = (says) => {
+    if (!hasMic) return;
+    allowMic.checked = micAllowed;
+    hear.disabled = !micAllowed;
+    hear.textContent = quiet ? "Arrêter" : "Écouter";
+    hear.className = quiet ? "" : "primary";
+    if (!quiet) $(".level i").style.transform = "";
+    $("#hear-hint").textContent = says || (!micAllowed ? "Coche « Écouter le micro » plus bas pour entendre la pièce." : quiet
+      ? "Dans la même pièce que l'horloge, mets un casque : sinon ça siffle." : "Fait entendre la pièce où est l'horloge.");
+  };
+  showMic();
+  const show = () => {
+    allow.checked = allowed;
+    canvas.classList.toggle("off", !allowed);
+    keys.forEach((b) => (b.disabled = !allowed));
+    $("#live-hint").textContent = allowed ? "Comme si tu étais devant : touche, glisse, reste appuyé." : "Contrôle interdit sur cette horloge : tu peux seulement regarder.";
+  };
+  show();
+  // what the clock says, after a refusal: it may have been forbidden there meanwhile
+  const again = async () => {
+    const l = await agent(c.serial, "GET", "/look").catch(() => null);
+    if (l && canvas.isConnected) { allowed = l.remote; micAllowed = l.mic; show(); }
+    return l;
+  };
+  const lost = (e) => { toast(e.message, true); again(); };
+  allow.onchange = async () => {
+    allowed = allow.checked;
+    show();
+    try { await act(() => agent(c.serial, "POST", "/look", { remote: allowed }), allowed ? "Contrôle autorisé" : "Contrôle interdit"); }
+    catch { allowed = !allowed; show(); }
+  };
+  if (hasMic) {
+    hear.onclick = () => {
+      if (quiet) { quiet(); quiet = null; return showMic(); }
+      quiet = listenTo(c.serial, {
+        level: (v) => ($(".level i").style.transform = `scaleX(${v})`),
+        says: showMic,
+        over: async (why) => { quiet = null; await again(); if (canvas.isConnected) showMic(why[0].toUpperCase() + why.slice(1) + "."); },
+      });
+      showMic("Connexion…");
+    };
+    allowMic.onchange = async () => {
+      micAllowed = allowMic.checked;
+      if (!micAllowed && quiet) { quiet(); quiet = null; }
+      showMic();
+      try { await act(() => agent(c.serial, "POST", "/look", { mic: micAllowed }), micAllowed ? "Écoute autorisée" : "Écoute interdite"); }
+      catch { micAllowed = !micAllowed; showMic(); }
+    };
+  }
+
+  const finger = new RemoteFinger((points) => agent(c.serial, "POST", "/touch", { points }), lost);
+  const touch = (e, down) => {
+    const r = canvas.getBoundingClientRect();
+    finger.at((e.clientX - r.left) * 800 / r.width, (e.clientY - r.top) * 480 / r.height, down);
+  };
+  let on = null;
+  canvas.onpointerdown = (e) => { if (on !== null || e.button || !allowed) return; on = e.pointerId; canvas.setPointerCapture(on); touch(e, true); };
+  canvas.onpointermove = (e) => { if (e.pointerId === on) touch(e, true); };
+  canvas.onpointerup = canvas.onpointercancel = (e) => { if (e.pointerId === on) { on = null; touch(e, false); } };
+  canvas.oncontextmenu = (e) => e.preventDefault(); // a finger that stays, on a phone
+  every(400, () => finger.hold());
+
+  // + and -: held, they go on, each press once the one before is done
+  keys.forEach((b) => {
+    let n = 0, press = 0; // the press on now, each with its number; 0: none
+    b.onpointerdown = async (e) => {
+      if (e.button || b.disabled) return;
+      const mine = (press = ++n);
+      b.setPointerCapture(e.pointerId);
+      try {
+        for (let first = true; press === mine && canvas.isConnected; first = false) {
+          await agent(c.serial, "POST", "/button", { button: b.dataset.key });
+          await new Promise((r) => setTimeout(r, first ? 450 : 120));
+        }
+      } catch (e) { press = 0; lost(e); }
+    };
+    b.onpointerup = b.onpointercancel = () => (press = 0);
+    b.onclick = (e) => { if (e.detail === 0) agent(c.serial, "POST", "/button", { button: b.dataset.key }).catch(lost); }; // the keyboard
+    b.oncontextmenu = (e) => e.preventDefault();
+  });
+
+  const big = (yes) => { stage.classList.toggle("big", yes); document.body.classList.toggle("still", yes); };
+  $("#grow").onclick = () => big(true);
+  $("#shrink").onclick = () => big(false);
+  leaving.signal.addEventListener("abort", () => document.body.classList.remove("still"));
+  liveScreen(c.serial, canvas, (what) => { if (canvas.isConnected) { msg.textContent = what; msg.hidden = !what; } });
 }
 
 // the clock's own Réglages, from here: it applies them at once, and they show on both sides
@@ -847,6 +1044,10 @@ async function pageSim(version) {
         <div class="row"><button class="small" data-order="wifi off">Perdu</button><button class="small" data-order="wifi on">Retrouvé</button></div>
         <h2>Touches de l'horloge</h2>
         <div class="row"><button class="small" data-order="buttons">Tenir + et −</button></div>
+        <h2>Contrôle à distance</h2>
+        <div class="row"><button class="small" data-order="remote">Montrer le signe</button></div>
+        <h2>Micro</h2>
+        <div class="row"><button class="small" data-order="mic on">Écouté</button><button class="small" data-order="mic off">Plus écouté</button></div>
       </div></div>
     <p class="muted small">C'est le vrai écran de cette version, avec une météo, une musique, des réveils et des passages de la station inventés. Ne se voient que sur l'horloge : le son, le Bluetooth, la luminosité automatique, la fluidité et l'installation elle-même.</p>`;
   const canvas = $("#sim"), msg = $("#sim-msg"), time = $("#sim-time"), fast = $("#sim-fast");

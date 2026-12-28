@@ -4,8 +4,8 @@
 # switches are kept in the file "face"), the rain in the pill, and the morning's summary, which
 # opens when an alarm is stopped but not after a nap, nor when it's put on Répéter; the night
 # screen's sky, black without it; the volume's bar and Répéter's length while an alarm rings; the
-# USB port; and the dashboard's choices, applied while it runs.
-# Its thirteen parts run at the same time, each in its own directory.
+# USB port; the dashboard's choices, applied while it runs; and the clock used from there and listened
+# to, or not. Its twenty parts run at the same time, each in its own directory.
 #   BUILD=/path/to/build sh tests/test-face.sh       (LVGL in $BUILD/lvgl, as tools/clocksim.sh)
 set -eu
 
@@ -439,8 +439,111 @@ remote() {
 	echo "ok: the dashboard's choices, at once"
 }
 
+# ---- used from the dashboard: a finger that comes through the pipe "touch" (clock-agent) ----
+# far VIEW STEPS [MS]: as face, with that finger. A step: x,y,down (several joined by / come at once),
+# +S (nothing for S seconds), vol:N (the volume changes). MS: how long it all lasts (2600)
+far() {
+	rm -f "$T/run/touch"
+	SIM_TEXTS=1 SIM_RUN=$T/run SIM_FONTS=$PROJ/userspace/clockface/fonts SIM_TIME=$NOW SIM_VIEW=$1 \
+		SIM_TOUCH="=${3:-2600}" SIM_OUT=$T/out.ppm "$BUILD/clockface-sim/clockface" > "$T/texts" 2> "$T/err" & j=$!
+	n=100
+	until [ -p "$T/run/touch" ]; do
+		n=$((n - 1)); [ $n -gt 0 ] || { kill $j; fail "$1: no pipe for a finger from afar"; }
+		sleep 0.02
+	done
+	sleep 0.6
+	for step in $2; do
+		case $step in
+		+*) sleep "${step#+}" ;;
+		vol:*) echo "${step#vol:}" > "$T/run/volume" ;;
+		*) echo "$step" | tr ',/' ' \n' > "$T/run/touch" ;;
+		esac
+	done
+	wait $j || fail "$1 [$2]: $(cat "$T/err")"
+}
+SIGN="Contrôle à distance" TAP="400,60,1/400,60,0 +0.8" ALARMS="82,434,1/82,434,0"
+afar() {
+fresh
+far home ""; shows Couvert "nobody"; hides "$SIGN" "nobody"
+far home "$TAP $ALARMS"; shows "En semaine" "two taps"; shows "$SIGN" "two taps"
+far home "150,200,1 +0.05 350,200,1/550,200,1 +0.05 700,200,1 700,200,0"; shows "En semaine" "a slide"
+far home "150,200,1/700,200,1/700,200,0"; shows "En semaine" "a slide that comes in one go"
+far home "400,60,1 +0.4 400,60,1 +0.4 400,60,1 +0.4 400,60,1 400,60,0"; shows Titan "a finger that stays"
+echo "ok: a finger from the dashboard"
+}
+lost() {
+fresh
+far home "999,60,1/oops/400,60/-5,60,1/1,2,3"; shows Couvert "nonsense"; hides "$SIGN" "nonsense"
+far home "-"; shows Couvert "a button"; hides "$SIGN" "a button"; [ "$(dot)" = blue ] || fail "a button: $(dot)"
+# the page is closed, or the Wi-Fi lost, with the finger down: it's no tap, and the next one works
+far home "$TAP 82,434,1" 4400; shows Couvert "a finger lost"; hides "En semaine" "a finger lost"
+far home "$TAP 82,434,1 +1.8 $ALARMS" 4600; shows "En semaine" "after a finger lost"
+echo "ok: a finger lost on the way"
+}
+# the sign: its words at first, a dot after, then nothing
+sign() {
+fresh
+far home "$TAP" 6000; hides "$SIGN" "the sign, its words gone"
+[ "$(dot)" = blue ] || fail "the sign's dot: $(dot)"
+far home "$TAP" 11000; [ "$(dot)" != blue ] || fail "the sign stays"
+echo "ok: the sign"
+}
+# forbidden, or not
+allowed() {
+fresh
+echo remote=0 > "$T/run/face"
+far home "$TAP $ALARMS"; shows Couvert "forbidden"; hides "En semaine" "forbidden"; hides "$SIGN" "forbidden"
+grep -qx remote=0 "$T/run/look" || fail "forbidden: the dashboard isn't told"
+fresh
+face home ""; grep -qx remote=1 "$T/run/look" || fail "allowed at the start: the dashboard isn't told"
+# in Réglages, Appareil
+SIM_SCROLL=1000 face settings-6 ""; shows "Contrôle à distance" "the setting"
+SIM_SCROLL=1000 face settings-6 "$REMOTE_AT"; kept remote=0 "forbidden in Réglages"
+SIM_SCROLL=1000 face settings-6 "$REMOTE_AT"; kept remote=1 "allowed in Réglages"
+echo "ok: the clock used from the dashboard, or not"
+}
+# the microphones listened to: it's said the whole time, and before anything else
+HEARD="Micro écouté" M4="m +0.9 m +0.9 m +0.9 m"
+heard() {
+fresh
+far home "$M4 +0.9 m" 5800; shows "$HEARD" "listened to, for a while"; shows Couvert "listened to"
+far home "m" 5000; hides "$HEARD" "not listened to any more"; [ "$(dot)" != orange ] || fail "not listened to any more: a dot"
+far home "$M4 $TAP" 4800; shows "$HEARD" "listened to and used"; hides "$SIGN" "listened to and used"
+echo "ok: the microphones' sign"
+}
+heard_not_hidden() {
+fresh
+echo remote=0 > "$T/run/face"
+far home "m +0.9 m" 2600; shows "$HEARD" "listened to, on a clock that isn't used from afar"
+echo 40 > "$T/run/volume"
+far home "m +0.4 vol:55 +0.6 m" 2000; hides "$HEARD" "under the volume's bar"; [ "$(dot)" = orange ] || fail "under the volume's bar: $(dot)"
+far home "m +0.4 vol:40 +0.6 $M4 +0.9 m" 6200; shows "$HEARD" "after the volume's bar"
+fresh
+far home "m $TAP" 5600; hides "$HEARD" "only used, now"; [ "$(dot)" = blue ] || fail "only used, now: $(dot)"
+echo "ok: the microphones' sign isn't hidden"
+}
+heard_allowed() {
+fresh
+face home ""; grep -qx mic=0 "$T/run/look" || fail "the microphones: allowed at the start"
+SIM_SCROLL=1000 face settings-6 ""; shows "Écoute du micro" "the setting"
+SIM_SCROLL=1000 face settings-6 "$MIC_AT"; kept mic=1 "allowed in Réglages"; kept remote=1 "allowed in Réglages, the other one"
+grep -qx mic=1 "$T/run/look" || fail "allowed: the dashboard isn't told"
+SIM_SCROLL=1000 face settings-6 "$MIC_AT"; kept mic=0 "forbidden in Réglages"
+echo "ok: the microphones listened to, or not"
+}
+# the middle of the screen's top edge, where the sign's dot is: blue, on black whatever is behind
+# (orange: the microphones)
+dot() {
+	python3 -I -c "
+d = open('$T/out.ppm', 'rb').read()[15:]
+r, g, b = d[(8 * 800 + 400) * 3:][:3]
+around = max(d[(8 * 800 + 390) * 3:][:3])
+print('blue' if b > 200 and r < 100 and around < 60 else 'orange' if r > 200 and b < 90 and around < 60 else (r, g, b, around))"
+}
+REMOTE_AT=714,212 MIC_AT=714,322
+
 ALL=$T
-for part in pill tabs ways sounds motions settings broken summary volume usb wifi stars remote; do
+for part in ${PARTS:-pill tabs ways sounds motions settings broken summary volume usb wifi stars remote afar lost sign allowed heard heard_not_hidden heard_allowed}; do
 	mkdir "$ALL/$part"
 	( T=$ALL/$part; trap - EXIT; "$part" ) &
 	jobs="${jobs:-} $!"

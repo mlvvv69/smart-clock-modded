@@ -180,6 +180,27 @@ api PATCH "/api/clocks/$S1" '{"name":"Chambre parents","room":"Étage"}' > /dev/
 grep -q '^name=Chambre parents' "$T/c1/run/clock/agent" || fail "rename reaches the clock"
 ok "remote controls"
 
+# used from afar: the live picture, a finger and the buttons, through the page's own way
+live() { curl -s -D "$T/live.h" -o "$T/live.jpg" -b "$JAR" "$URL/api/clocks/$S1/agent/live?last=${1:-}"; }
+live; grep -qi '^content-type: image/jpeg' "$T/live.h" && head -c 3 "$T/live.jpg" | od -An -tx1 | grep -q 'ff d8 ff' || fail "the live picture"
+id=$(tr -d '\r' < "$T/live.h" | sed -n 's/^[Xx]-[Pp]icture: //p')
+[ -n "$id" ] || fail "the live picture has no name: $(cat "$T/live.h")"
+{ sleep 0.5; printf '\377\377\377\377' | dd of="$T/c1/dev/fb0" conv=notrunc 2> /dev/null; } &
+live "$id"; [ -s "$T/live.jpg" ] && ! grep -qi "^x-picture: $id" "$T/live.h" || fail "the live picture doesn't follow"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$URL/api/clocks/$S1/agent/live")" = 401 ] || fail "the live picture without the password"
+[ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18791/live)" = 401 ] || fail "the clock's live picture, unsigned"
+TOUCH='{"points":[[400,300,1],[400,300,0]]}'
+[ "$(code POST /api/clocks/$S1/agent/touch "$TOUCH")" = 400 ] || fail "a finger, and no clock face"
+mkfifo "$T/c1/run/clock/touch"
+sleep 1000 3<> "$T/c1/run/clock/touch" & PIDS="$PIDS $!"	# a clock face listening
+ag POST /touch "$TOUCH" | jq -e .ok > /dev/null || fail "a finger"
+[ "$(timeout 1 head -n 2 "$T/c1/run/clock/touch" | tr '\n' ,)" = "400 300 1,400 300 0," ] || fail "what the clock face gets of a finger"
+printf 'VOLUP="%s up"\n' "$T/c1/usr/local/bin/clock-volume" > "$T/c1/etc/clock/keys.conf"
+ag POST /button '{"button":"up"}' > /dev/null
+grep -qx 'clock-volume up' "$T/c1/calls" || fail "the + button"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -d "$TOUCH" "$URL/api/clocks/$S1/agent/touch")" = 401 ] || fail "a finger without the password"
+ok "used from afar"
+
 # the clock's look: only what the clock offers, merged into the file it keeps its choices in
 look=$T/c1/var/lib/clock/face
 [ "$(code GET /api/clocks/$S1/agent/look)" = 400 ] || fail "a look from a clock face that doesn't say"
@@ -214,6 +235,34 @@ grep -qx stars=1 "$look" && grep -qx starlight=high "$look" || fail "the sky: $(
 for w in '{"stars":"yes"}' '{"starlight":"blinding"}' '{"starlight":true}'; do
 	[ "$(code POST /api/clocks/$S1/agent/look "$w")" = 400 ] || fail "accepted: $w"
 done
+# used from afar or not: only for a clock face that can, and it's the clock that refuses
+ag GET /look | jq -e 'has("remote") | not' > /dev/null || fail "a face that can't be used from afar"
+[ "$(code POST /api/clocks/$S1/agent/look '{"remote":false}')" = 400 ] || fail "forbidden, on a face that can't"
+echo remote=1 >> "$T/c1/run/clock/look"
+ag GET /status | jq -e '.look.remote == true' > /dev/null || fail "used from afar, in the status"
+ag POST /look '{"remote":false}' | jq -e .ok > /dev/null && grep -qx remote=0 "$look" || fail "forbidden: $(cat "$look")"
+[ "$(code POST /api/clocks/$S1/agent/touch "$TOUCH")" = 400 ] || fail "a finger, though it's forbidden"
+[ "$(code POST /api/clocks/$S1/agent/button '{"button":"up"}')" = 400 ] || fail "a button, though it's forbidden"
+ag POST /look '{"remote":true}' > /dev/null; ag POST /touch "$TOUCH" | jq -e .ok > /dev/null || fail "allowed again"
+# its microphones: never by default, only if the switch at the back is on, and the clock face told
+mkdir -p "$T/c1/usr/bin"
+printf '#!/bin/sh\necho $$ > "%s/arecord"\nwhile head -c 38400 /dev/urandom; do sleep 0.09; done\n' "$T" > "$T/c1/usr/bin/arecord"
+chmod +x "$T/c1/usr/bin/arecord"; echo on > "$T/c1/run/clock/mic"
+mic() { curl -s -D "$T/mic.h" -o "$T/mic.pcm" -w '%{http_code}' -b "$JAR" "$URL/api/clocks/$S1/agent/mic?from=${1:-}"; }
+[ "$(code POST /api/clocks/$S1/agent/look '{"mic":true}')" = 400 ] || fail "listened to, on a face that can't say it"
+echo mic=0 >> "$T/c1/run/clock/look"
+[ "$(mic)" = 400 ] && [ ! -e "$T/arecord" ] || fail "listened to by default"
+ag GET /status | jq -e '.look.mic == false' > /dev/null || fail "the microphones, in the status"
+ag POST /look '{"mic":true}' | jq -e .ok > /dev/null && grep -qx mic=1 "$look" || fail "the microphones allowed: $(cat "$look")"
+[ "$(mic)" = 200 ] && [ "$(wc -c < "$T/mic.pcm")" -ge 3200 ] || fail "the microphones: $(cat "$T/mic.h")"
+at=$(tr -d '\r' < "$T/mic.h" | sed -n 's/^[Xx]-[Ss]ound: //p')
+[ "$(mic "$at")" = 200 ] && [ "$(tr -d '\r' < "$T/mic.h" | sed -n 's/^[Xx]-[Ss]ound: //p')" -gt "$at" ] || fail "what follows, after '$at'"
+timeout 1 cat "$T/c1/run/clock/touch" | grep -qx m || fail "the clock face isn't told that it's listened to"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$URL/api/clocks/$S1/agent/mic")" = 401 ] || fail "the microphones without the password"
+[ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18791/mic)" = 401 ] || fail "the clock's microphones, unsigned"
+echo off > "$T/c1/run/clock/mic"; [ "$(mic)" = 400 ] || fail "listened to with the switch off"
+sleep 1.5; ! kill -0 "$(cat "$T/arecord")" 2> /dev/null || fail "still recording with the switch off"
+ok "the microphones"
 cp "$T/look.was" "$look"
 # (these only read the cookie: api would have them all write its file at once)
 for i in 1 2 3 4 5 6; do

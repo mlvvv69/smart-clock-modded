@@ -16,6 +16,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"embed"
@@ -247,11 +248,16 @@ func signedClock(r *http.Request, body []byte) (*clock, error) {
 
 // agent calls a clock's agent, signed with its key
 func agent(c *clock, method, pathQuery string, body []byte, timeout time.Duration) (*http.Response, error) {
+	return agentFor(context.Background(), c, method, pathQuery, body, timeout)
+}
+
+// agentFor gives up when ctx does (the page that asked is closed)
+func agentFor(ctx context.Context, c *clock, method, pathQuery string, body []byte, timeout time.Duration) (*http.Response, error) {
 	mu.Lock()
 	url := fmt.Sprintf("http://%s:%d%s", c.IP, c.Port, pathQuery)
 	serial, key := c.Serial, c.key()
 	mu.Unlock()
-	req, err := http.NewRequest(method, url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
@@ -689,7 +695,11 @@ func apiAgentProxy(w http.ResponseWriter, r *http.Request) {
 	if len(body) == 0 {
 		body = nil
 	}
-	resp, err := agent(c, r.Method, path, body, 30*time.Second)
+	ctx := context.Background() // what a page has asked of a clock is done, even if it's closed
+	if r.Method == "GET" {
+		ctx = r.Context()
+	}
+	resp, err := agentFor(ctx, c, r.Method, path, body, 30*time.Second)
 	if err != nil {
 		fail(w, 502, "horloge injoignable")
 		return
@@ -701,6 +711,11 @@ func apiAgentProxy(w http.ResponseWriter, r *http.Request) {
 		mu.Unlock()
 	}
 	w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
+	for _, h := range []string{"X-Picture", "X-Sound"} { // the live screen's, the microphones'
+		if v := resp.Header.Get(h); v != "" {
+			w.Header().Set(h, v)
+		}
+	}
 	if resp.StatusCode != 200 {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		fail(w, resp.StatusCode, strings.TrimSpace(string(msg)))

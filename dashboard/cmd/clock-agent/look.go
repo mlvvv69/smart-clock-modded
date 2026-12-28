@@ -47,6 +47,8 @@ type look struct {
 	Summary    bool       `json:"summary"`
 	Stars      *bool      `json:"stars,omitempty"`     // the night screen is the sky; nil: a face without it
 	StarLight  string     `json:"starlight,omitempty"` // how bright: low, medium, high
+	Remote     *bool      `json:"remote,omitempty"`    // may be used from the dashboard; nil: a face that can't
+	Mic        *bool      `json:"mic,omitempty"`       // its microphones may be listened to; nil: the same
 	Picture    bool       `json:"picture"`             // there's a wallpaper
 	Colours    []string   `json:"colours"`
 	Backs      []backInfo `json:"backgrounds"`
@@ -65,6 +67,14 @@ func readLook() *look {
 	if v, ok := kv["stars"]; ok {
 		on := v == "1"
 		l.Stars, l.StarLight = &on, kv["starlight"]
+	}
+	if v, ok := kv["remote"]; ok {
+		on := v == "1"
+		l.Remote = &on
+	}
+	if v, ok := kv["mic"]; ok {
+		on := v == "1"
+		l.Mic = &on
 	}
 	if kv["colours"] != "" {
 		l.Colours = strings.Split(kv["colours"], ",")
@@ -142,10 +152,10 @@ func apiLookSet(w http.ResponseWriter, r *http.Request, b []byte) (any, error) {
 			good = isText && oneOf(v, lookValues[k]) && (k != "starlight" || l.Stars != nil)
 		case "night":
 			good = v == "off" || nightRe.MatchString(v) && v[:5] != v[6:]
-		case "sky", "rain", "summary", "stars":
+		case "sky", "rain", "summary", "stars", "remote", "mic":
 			var on bool
 			on, good = val.(bool)
-			good = good && (k != "stars" || l.Stars != nil)
+			good = good && (k != "stars" || l.Stars != nil) && (k != "remote" || l.Remote != nil) && (k != "mic" || l.Mic != nil)
 			v = "0"
 			if on {
 				v = "1"

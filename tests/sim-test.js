@@ -301,6 +301,56 @@
       shot(s, "touches");
       ok("+ and - held again: a computer's", s.order("buttons") && usb() === "mode=pc state=pc" && has(s, "/run/clock/notice", /^text=.*terminé/m), s.read("/run/clock/notice"));
     },
+    async afar() {			// the sign of a clock used from the dashboard, and the setting that forbids it
+      const s = await open("2026-12-16T11:00:00");
+      run(s, 400);
+      const home = shot(s, "distance-avant");
+      ok("used from the dashboard", s.order("remote"));
+      run(s, 700);
+      const words = differ(home, shot(s, "distance-signe"));
+      ok("its sign", words > 0.005 && words < 0.05, words);
+      run(s, 3600);
+      const dot = differ(home, shot(s, "distance-point"));
+      ok("only a dot, after a moment", dot > 0.0002 && dot < 0.002, dot);
+      run(s, 5000);
+      const left = differ(home, shot(s, "distance-apres"));
+      ok("then nothing", left < 0.0002, left);
+      tap(s, 400, 60);
+      tap(s, 717, 434, 900);
+      tap(s, 690, 295, 900);
+      swipe(s, 300, 420, 300, 110);
+      swipe(s, 300, 420, 300, 110);
+      const page = shot(s, "distance-reglage");
+      tap(s, 714, 212, 900);
+      ok("forbidden in Appareil", has(s, "/var/lib/clock/face", /^remote=0$/m) && has(s, "/run/clock/look", /^remote=0$/m), s.read("/var/lib/clock/face"));
+      const off = shot(s, "distance-interdit");
+      s.order("remote");
+      run(s, 700);
+      ok("then no sign", differ(off, shot(s, "distance-interdit-signe")) < 0.0002);
+      tap(s, 714, 212, 900);
+      ok("allowed again", has(s, "/var/lib/clock/face", /^remote=1$/m) && differ(page, shot(s, "distance-permis")) < 0.002, s.read("/var/lib/clock/face"));
+    },
+    async heard() {			// the sign of a clock whose microphones are listened to, and the setting
+      const s = await open("2026-12-16T11:00:00");
+      run(s, 400);
+      const home = shot(s, "micro-avant");
+      ok("listened to", s.order("mic on"));
+      run(s, 6000);
+      const words = differ(home, shot(s, "micro-signe"));
+      ok("said, for as long as it lasts", words > 0.005 && words < 0.05, words);
+      s.order("mic off");
+      run(s, 3400);
+      ok("then nothing", differ(home, shot(s, "micro-apres")) < 0.0002);
+      ok("never by default", has(s, "/run/clock/look", /^mic=0$/m));
+      tap(s, 400, 60);
+      tap(s, 717, 434, 900);
+      tap(s, 690, 295, 900);
+      swipe(s, 300, 420, 300, 110);
+      swipe(s, 300, 420, 300, 110);
+      shot(s, "micro-reglage");
+      tap(s, 714, 322, 900);
+      ok("allowed in Appareil", has(s, "/var/lib/clock/face", /^mic=1$/m) && has(s, "/run/clock/look", /^mic=1$/m), s.read("/var/lib/clock/face"));
+    },
     async broken() {			// what the page can say of a package it can't run
       const no = async (name, change, re) => {
         const f = new Map(files);
