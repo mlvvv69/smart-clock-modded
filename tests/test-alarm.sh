@@ -29,6 +29,7 @@ cat > "$T/etc/clock/radios.conf" <<'EOF'
 good|Infos|Bonne radio|http://radio.test/good
 drop|Rap|Radio qui coupe|http://radio.test/drop
 bad|Rap|Radio muette|http://radio.test/bad
+#off|Rap|Radio coupée|http://radio.test/good
 news|Sonneries|Journal|rss:http://radio.test/feed.xml
 nonews|Sonneries|Journal absent|rss:http://radio.test/nofeed.xml
 slownews|Sonneries|Journal lent|rss:http://radio.test/slow.xml
@@ -210,6 +211,23 @@ grep -q 'aplay .*wake/1-Calme.wav' "$T/log" && grep -q 'aplay .*wake/2-Brutal.wa
 ca stop
 gone || fail "still running after Arrêter"
 ok "a silent radio falls back to the wake sounds"
+
+# 5b. A radio turned off since it was chosen (its line starts with # in radios.conf): the wake
+#     sounds at once, nothing asked of the network, and the alarm can still be turned off and on
+sed -i 's/^wake1=.*/wake1=radio:off/' "$T/var/lib/clock/alarms"
+! ca sound 1 radio:off 2>/dev/null || fail "a radio turned off can be chosen"
+ca set 1 off || fail "an alarm on a radio turned off can't be turned off"
+ca set 1 on 07:00 Weekdays || fail "an alarm on a radio turned off can't be turned on"
+: > "$T/log"
+ca ring 1
+wait_for 3 wake || fail "a radio turned off: nothing heard: $(alog)"
+sleep 1.5
+grep -q 'aplay .*1-Calme.wav' "$T/log" || fail "a radio turned off: no wake sound: $(cat "$T/log")"
+! grep -q 'radio.test' "$T/log" || fail "a radio turned off was asked for: $(cat "$T/log")"
+alog | grep -q 'radio coupée ou inconnue (radio:off)' || fail "the log doesn't say why: $(alog)"
+ca stop
+gone || fail "still running after Arrêter"
+ok "a radio turned off: the wake sounds"
 
 # 6. A radio that keeps dropping: tried again, then the wake sounds
 ca sound 1 radio:drop

@@ -196,7 +196,8 @@ func alarms() ([]alarm, map[string]string) {
 		if a.Sound == "" {
 			a.Sound = kv["wake"]
 		}
-		if a.Sound == "" {
+		// a radio turned off since (radios.conf): clock-alarm plays every wake sound
+		if a.Sound == "" || strings.HasPrefix(a.Sound, "radio:") && !validSound(a.Sound) {
 			a.Sound = "all"
 		}
 		out = append(out, a)

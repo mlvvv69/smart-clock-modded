@@ -38,7 +38,7 @@ sans Internet, et un tableau de bord sur le serveur de la maison pour tout régl
 | **Animations** | Les pages glissent et se posent, ce qu'on ouvre arrive par la droite, la bulle blanche des onglets s'étire d'un bouton à l'autre, le verre s'éclaire sous le doigt. Elles restent légères : si l'écran ne suivait plus, l'horloge les simplifie toute seule. |
 | **Réglages** | Sept grandes cases, qui disent chacune ce qui est choisi : cadran, fond d'écran, écran et son, météo, réveil, nuit et appareil. 16 fonds d'écran dégradés, ou ta photo. Les choix sont gardés après une mise à jour. |
 | **Musique** | Le téléphone envoie sa musique en Bluetooth ; écran « en cours de lecture » teinté par la pochette. |
-| **Réveils** | Le premier onglet. Trois réveils, chacun avec son son : sonneries personnelles, Deezer, **le journal de 9h de France Inter** (téléchargé dès sa sortie, vers 9h13, et gardé sur l'horloge jusqu'au suivant) ou **une des 23 radios** (infos, rap, humour, chansons, hits, calme), volume qui monte jusqu'au volume de l'horloge (50 au minimum), sonneries en secours si la radio ne répond pas, **simulateur d'aube** (l'écran s'éclaire jusqu'à 45 min avant), Répéter / Arrêter à l'écran. **Répéter** attend de 1 à 60 min, au choix (Réglages › Réveil). |
+| **Réveils** | Le premier onglet. Trois réveils, chacun avec son son : sonneries personnelles, Deezer, **le journal de 9h de France Inter** (téléchargé dès sa sortie, vers 9h13, et gardé sur l'horloge jusqu'au suivant), volume qui monte jusqu'au volume de l'horloge (50 au minimum), sonneries en secours sans Internet, **simulateur d'aube** (l'écran s'éclaire jusqu'à 45 min avant), Répéter / Arrêter à l'écran. **Répéter** attend de 1 à 60 min, au choix (Réglages › Réveil). |
 | **Un seul volume** | Le même pour la musique et les réveils, sur une grande barre : dans le centre de contrôle, dans les réglages, et **pendant que le réveil sonne**, pour le baisser sans l'arrêter. Les boutons de l'horloge marchent aussi à ce moment-là. |
 | **Port USB** | Au choix (Réglages › Appareil) : **PC**, pour relier l'horloge à un ordinateur, **Fichiers**, pour en échanger avec un PC comme avec un téléphone Android (ou tenir **+ et −** pendant 2 secondes), ou **Chargeur**, pour recharger un téléphone. En Chargeur, il ne faut jamais y brancher un ordinateur, même éteint. Pas encore essayé sur une vraie horloge. |
 | **Écran de nuit** | De 22 h à 7 h : fond noir, l'heure seule, rétroéclairage au plus bas (un peu plus avec une lampe). Un toucher remet l'écran normal 1 min 30 ; l'aube et la sonnerie passent avant. |
@@ -139,17 +139,16 @@ Terre. Les nuages, eux, ne sont pas montrés.
 | ![](docs/images/cadran-reveils.png) | ![](docs/images/cadran-edition.png) |
 | **Réglages › Réveil : l'aube, le bilan et « Répéter »** | **Ça sonne** |
 | ![](docs/images/cadran-reglages-matin.png) | ![](docs/images/cadran-sonnerie.png) |
-| **Choisir le son : une radio** | **Les radios rap** |
-| ![](docs/images/cadran-son-radio.png) | ![](docs/images/cadran-son-rap.png) |
+| **Choisir le son** | |
+| ![](docs/images/cadran-son.png) | |
 
-Chaque réveil a son propre son. Toucher une radio la fait écouter 10 secondes. Si elle ne
-démarre pas en 15 secondes, ou coupe trois fois de suite, les sonneries prennent le relais :
-le réveil sonne toujours. L'horloge se connecte à la radio une minute avant l'heure, en silence :
-la pub que beaucoup de radios passent à chaque nouvelle connexion est finie quand le réveil
-sonne. Ce que fait le réveil est noté dans `/var/log/clock-alarm.log` (« Journaux » du tableau
-de bord). La liste des radios est dans
+Chaque réveil a son propre son. Toucher un son le fait écouter. Ce que fait le réveil est noté dans
+`/var/log/clock-alarm.log` (« Journaux » du tableau de bord).
+
+**Les 23 radios en direct sont coupées pour le moment**, trop instables le matin. Un réveil encore réglé
+sur une radio joue toutes les sonneries. Elles sont toujours dans
 [rootfs-overlay/etc/clock/radios.conf](rootfs-overlay/etc/clock/radios.conf)
-(`id|catégorie|nom|flux MP3`), facile à compléter.
+(`id|catégorie|nom|flux MP3`) : enlever le `#` devant une ligne remet la radio.
 
 L'aube, 25 min, 10 min puis 1 min avant le réveil :
 

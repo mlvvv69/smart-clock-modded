@@ -3455,8 +3455,13 @@ static void load_alarms(void)
 				alarms[n].days = i;
 	}
 	fclose(f);
-	for (i = 0; i < N_ALARMS; i++)
+	for (i = 0; i < N_ALARMS; i++) {
 		scopy(alarms[i].sound, SOUND_LEN, *own[i] ? own[i] : global);
+		/* a radio turned off since (radios.conf): it rings with every wake sound, and
+		 * clock-alarm would refuse the radio with the alarm's next change */
+		if (!strncmp(alarms[i].sound, "radio:", 6) && find_radio(alarms[i].sound) < 0)
+			strcpy(alarms[i].sound, "all");
+	}
 }
 
 static void fill_alarm_list(void)
@@ -3597,7 +3602,10 @@ static void on_day_pick(lv_event_t *e)
 }
 
 /* ---- the sound: a category at the top (Sonneries, then the radios' own), its sounds as big
- * tiles; a tap picks one and plays a few seconds of it (clock-alarm preview) ---- */
+ * tiles; a tap picks one and plays a few seconds of it (clock-alarm preview). Without radios
+ * there's nothing to choose at the top: the tiles take its place, and are taller ---- */
+#define SND_CATS_H	(n_cats ? 60 + 14 : 0)
+#define SND_TILES_H	(248 + 74 - SND_CATS_H)
 #define MAX_TILES	24
 static lv_obj_t *snd_cat[MAX_CATS + 1], *snd_tiles, *snd_tile[MAX_TILES], *snd_hint;
 static char snd_tile_sound[MAX_TILES][SOUND_LEN];
@@ -3628,7 +3636,7 @@ static void add_tile(const char *sound, const char *label)
 	if (n_tiles == MAX_TILES)
 		return;
 	t = box(snd_tiles);
-	lv_obj_set_size(t, 244, 116);
+	lv_obj_set_size(t, 244, (SND_TILES_H - 16) / 2);
 	glass(t, 28, false);
 	lv_obj_set_clickable(t, true);
 	lv_obj_set_style_pad_hor(t, 22, 0);
@@ -3944,9 +3952,10 @@ static void create_alarm_editor(lv_obj_t *scr)
 		lv_label_set_text(l, i ? radio_cats[i - 1] : "Sonneries");
 		snd_cat[i] = p;
 	}
+	lv_obj_set_hidden(row, n_cats == 0);
 	snd_tiles = box(al_snd);
-	lv_obj_set_pos(snd_tiles, EDGE, HEAD_END + 60 + 14);
-	lv_obj_set_size(snd_tiles, PAGE_W, 248);
+	lv_obj_set_pos(snd_tiles, EDGE, HEAD_END + SND_CATS_H);
+	lv_obj_set_size(snd_tiles, PAGE_W, SND_TILES_H);
 	lv_obj_set_flex_flow(snd_tiles, LV_FLEX_FLOW_ROW_WRAP);
 	lv_obj_set_style_pad_column(snd_tiles, 14, 0);
 	lv_obj_set_style_pad_row(snd_tiles, 16, 0);

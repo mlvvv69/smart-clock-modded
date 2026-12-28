@@ -99,6 +99,22 @@
       tap(s, 209, 434, 900);
       ok("the clock's tab: the clock, without the bar", differ(seen[0], shot(s, "horloge")) < 0.05);
     },
+    async radios() {			// off for now: an alarm still set to one
+      const s = await open("2026-12-16T10:08:30"), F = "/var/lib/clock/alarms";
+      run(s, 300);
+      tap(s, 400, 60);
+      tap(s, 82, 434, 900);
+      s.put(F, new TextEncoder().encode(s.read(F).replace(/^wake1=.*$/m, "wake1=radio:skyrock")));
+      run(s, 1600);
+      shot(s, "reveils-sans-radio");
+      const on = /^alarm1=on/m.test(s.read(F));
+      tap(s, 725, 75, 900);
+      ok("its switch works", /^alarm1=on/m.test(s.read(F)) !== on, s.read(F));
+      ok("and it's saved with the wake sounds", has(s, F, /^wake1=all$/m), s.read(F));
+      tap(s, 300, 75, 900);
+      tap(s, 600, 400, 900);
+      shot(s, "sons-sans-radio");
+    },
     async faces() {			// chosen as the agent does it
       const s = await open("2026-12-16T10:08:30");
       face(s, "face=titan\ncolour=ff9f0a\nbackground=boreal");

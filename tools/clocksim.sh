@@ -88,8 +88,10 @@ draw() {
 	printf 'alarm1=on 07:00 Weekdays\nalarm2=off 09:30 Weekends\nalarm3=off 06:45 Once\n' \
 		> "$d/alarms"
 	printf 'state=idle\nalarm=\nsnooze_until=\n' > "$d/alarm"
-	printf 'dawn=30\nwake=all\nwake1=radio:rireetchansons\nwake3=radio:franceinfo\n' >> "$d/alarms"
+	printf 'dawn=30\nwake=all\nwake1=radio:journal9\n' >> "$d/alarms"
 	cp "$PROJ/rootfs-overlay/etc/clock/radios.conf" "$d/"
+	# SIM_RADIOS=1: with the radios, turned off for now in radios.conf
+	[ -z "${SIM_RADIOS:-}" ] || sed -i 's/^#\([a-z0-9]*|\)/\1/' "$d/radios.conf"
 	[ -z "${SIM_SOUND:-}" ] || sed -i "s/^wake1=.*/wake1=$SIM_SOUND/" "$d/alarms"
 	mkdir -p "$d/wake"
 	for w in 1-Réveil\ calme 2-Réveil\ brutal 3-Réveil\ brutal\ 2; do : > "$d/wake/$w.wav"; done
@@ -164,8 +166,9 @@ scenario volume 18:40 volume -
 scenario centre 18:40 cc -
 scenario reglages 18:40 settings -
 scenario reveil-jours 23:10 days -
-scenario reveil-son-radio 23:10 sound -
-SIM_SOUND_CAT=2 scenario reveil-son-rap 23:10 sound -
+scenario reveil-son 23:10 sound -
+SIM_RADIOS=1 SIM_SOUND=radio:rireetchansons scenario reveil-son-radio 23:10 sound -
+SIM_RADIOS=1 SIM_SOUND_CAT=2 scenario reveil-son-rap 23:10 sound -
 SIM_SOUND=2-Réveil\ brutal scenario reveil-son-sonneries 23:10 sound -
 SIM_NIGHT=1 scenario nuit 23:10 home -
 SIM_NIGHT=1 scenario nuit-musique 23:10 home-music cool

@@ -5,7 +5,7 @@
 # opens when an alarm is stopped but not after a nap, nor when it's put on Répéter; the night
 # screen's sky, black without it; the volume's bar and Répéter's length while an alarm rings; the
 # USB port; and the dashboard's choices, applied while it runs.
-# Its eleven parts run at the same time, each in its own directory.
+# Its thirteen parts run at the same time, each in its own directory.
 #   BUILD=/path/to/build sh tests/test-face.sh       (LVGL in $BUILD/lvgl, as tools/clocksim.sh)
 set -eu
 
@@ -105,7 +105,7 @@ face alarms "300,75"; shows Enregistrer "an alarm"
 face alarms "300,75 $B"; hides Enregistrer "an alarm's arrow"; shows "En semaine" "an alarm's arrow"
 face alarms "300,75 600,150 $B"; shows Enregistrer "the days' arrow"
 face alarms "300,75 600,150"; shows "Le week-end" "the days"
-face alarms "300,75 600,400"; shows Sonneries "the sounds"
+face alarms "300,75 600,400"; shows "Son du réveil" "the sounds"
 face alarms "300,75 600,400 300,440>700,440"; shows Enregistrer "a swipe on the sounds"
 face timer "293,48"; shows "10 min" "the nap"
 face settings "303,295"; shows "Simulateur d'aube" "a tile"
@@ -116,6 +116,25 @@ face home "400,60!"; shows Titan "a finger that stays"
 face home "400,60! $B"; shows Couvert "back from there"; hides Titan "back from there"
 face home "$BAR $T5 400,60!"; hides Titan "a finger that stays elsewhere"
 echo "ok: the ways in and back"
+}
+
+# ---- an alarm's sound: the radios turned off (their lines start with # in radios.conf) ----
+sounds() {
+fresh
+mkdir "$T/run/wake"
+: > "$T/run/wake/1-Calme.wav"; : > "$T/run/wake/2-Brutal.wav"
+printf 'wake1=radio:rap\nwake2=radio:news\n' >> "$T/run/alarms"
+printf 'news|Sonneries|Le journal|rss:http://x.test/f\nrap|Rap|Radio rap|http://x.test/r\n' > "$T/run/radios.conf"
+face alarms ""; shows "Radio rap" "a radio"; shows "Le journal" "the news"
+face alarms "300,75 600,400"; shows Sonneries "the categories"; shows Rap "the categories"
+sed -i 's/^rap/#rap/' "$T/run/radios.conf"
+face alarms ""; hides Radio "a radio turned off"; shows "Toutes les sonneries" "a radio turned off"
+shows "Le journal" "the news, the radios off"
+face alarms "300,75 600,400"; hides Rap "the radios off"; shows "Toutes à la suite" "the radios off"
+shows "Le journal" "the sounds, the radios off"; shows Brutal "the sounds, the radios off"
+hides Sonneries "one category: nothing to choose from"
+hides "radio" "the radios off"
+echo "ok: the sounds, with the radios and without"
 }
 
 # ---- the motions ----
@@ -421,7 +440,7 @@ remote() {
 }
 
 ALL=$T
-for part in pill tabs ways motions settings broken summary volume usb wifi stars remote; do
+for part in pill tabs ways sounds motions settings broken summary volume usb wifi stars remote; do
 	mkdir "$ALL/$part"
 	( T=$ALL/$part; trap - EXIT; "$part" ) &
 	jobs="${jobs:-} $!"

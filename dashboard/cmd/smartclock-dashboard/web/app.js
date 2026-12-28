@@ -468,7 +468,7 @@ function tabAlarms(c, s) {
       <td><select class="days">${Object.entries(DAYS).map(([k, l]) => `<option value="${k}" ${k === a.days ? "selected" : ""}>${l}</option>`).join("")}</select></td>
       <td>${soundSelect(a.sound)}</td>
       <td class="right"><button class="save small">Enregistrer</button> <button class="try small">Tester</button></td></tr>`).join("")}</tbody></table>
-    <p class="muted small" style="padding: 0 20px 14px">Sans Internet, ou si la radio ne répond pas, les sonneries prennent le relais : le réveil sonne toujours.</p></div>
+    <p class="muted small" style="padding: 0 20px 14px">Sans Internet${groups.length > 1 ? ", ou si la radio ne répond pas" : ""}, les sonneries prennent le relais : le réveil sonne toujours.</p></div>
   <div class="panel"><div class="form">
     <span class="label">Simulateur d'aube</span><div><select id="dawn">${[[0, "Désactivé"], [15, "15 minutes avant"], [30, "30 minutes avant"], [45, "45 minutes avant"]].map(([k, l]) => `<option value="${k}" ${k === s.dawn ? "selected" : ""}>${l}</option>`).join("")}</select></div>
     ${s.snooze ? `<span class="label">« Répéter »</span><div><select id="snooze">${[...new Set([5, 9, 10, 15, 20, 30, 45, 60, s.snooze])].sort((a, b) => a - b).map((m) => `<option value="${m}" ${m === s.snooze ? "selected" : ""}>Sonne de nouveau après ${m} min</option>`).join("")}</select></div>` : ""}

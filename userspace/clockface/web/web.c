@@ -198,7 +198,7 @@ static struct {
 	int h, m;
 	char days[16], sound[112];
 } alarms[N_ALARMS] = {
-	{ true, 7, 0, "Weekdays", "radio:franceinfo" },
+	{ true, 7, 0, "Weekdays", "radio:journal9" },
 	{ false, 9, 30, "Weekends", "all" },
 	{ false, 6, 45, "Once", "" },
 };

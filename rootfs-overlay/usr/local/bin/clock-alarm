@@ -27,7 +27,8 @@
 #                            on the clock within MUSIC_START_S (squeezelite holding the
 #                            speaker, not just Home Assistant saying "playing") or that stops
 #                            for MUSIC_QUIET_S, a radio that doesn't start in 15 s or keeps
-#                            dropping: the wake sounds instead (the alarm always rings). A radio alarm's stream
+#                            dropping, or whose line in $RADIOS starts with # (turned off):
+#                            the wake sounds instead (the alarm always rings). A radio alarm's stream
 #                            is started WARM_S before, silent (warm): many stations play an
 #                            ad to each new listener, and it's over by the time it rings.
 #                            A "radio" whose address is rss:FEED is a podcast (France Inter's
@@ -447,7 +448,7 @@ ring() {	# alarm
 		elif [ -n "$url" ]; then
 			log "réveil $alarm : la radio ne répond pas, les sonneries prennent le relais"
 		elif [ -z "$feed" ] && [ "${choice#radio:}" != "$choice" ]; then
-			log "réveil $alarm : radio inconnue ($choice), les sonneries prennent le relais"
+			log "réveil $alarm : radio coupée ou inconnue ($choice), les sonneries prennent le relais"
 		fi
 		# the wake sounds (or a built-in one), looped; the volume fades up to the alarm's over RAMP_S
 		[ -n "${ramp:-}" ] || start_ramp

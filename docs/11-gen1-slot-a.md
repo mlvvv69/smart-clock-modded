@@ -225,9 +225,9 @@ redevienne sombre, ou 10 minutes sans toucher. Réglable dans `clockface.conf`
   Sans réponse, il s'arrête seul au bout de 30 minutes.
 - **Répéter** attend 9 minutes, ou ce qu'on choisit dans Réglages → Réveil, de 1 à 60 minutes
   (laisser le doigt sur − ou + pour aller vite). Le bouton rappelle la durée pendant la sonnerie.
-- **Son** (en touchant un réveil) : une radio, une des sonneries, ou « Toutes à la suite », en boucle jusqu'à
-  Arrêter. Les sonneries viennent de `$BUILD/wake-sounds` à la construction
-  (`N-Nom.wav`, 48 kHz 16 bits stéréo : N donne l'ordre, Nom ce que l'écran affiche).
+- **Son** (en touchant un réveil) : une des sonneries, « Toutes à la suite », en boucle jusqu'à
+  Arrêter, ou le journal de 9h. Les radios sont coupées pour le moment (`/etc/clock/radios.conf`).
+  Les sonneries viennent de `$BUILD/wake-sounds` à la construction (`N-Nom.wav`, 48 kHz 16 bits stéréo : N donne l'ordre, Nom ce que l'écran affiche).
 - **Volume** : le même que celui de la musique. Il part 15 dB plus bas et monte en continu (un cran
   de 0,5 dB à la fois) en une minute, jusqu'au volume de l'horloge, ou jusqu'à 50 s'il est plus bas :
   un volume oublié à zéro ne fait pas rater le réveil. Pendant qu'il sonne, la barre à l'écran et les

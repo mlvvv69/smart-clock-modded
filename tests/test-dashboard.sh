@@ -119,6 +119,13 @@ ag GET /status | jq -e ".serial == \"$S1\" and .version == \"2026.12.14-1000\" a
 [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18791/status)" = 401 ] || fail "unsigned call answered"
 ag POST /alarm '{"n":1,"on":true,"time":"06:45","days":"Weekdays"}' > /dev/null
 grep -qx 'clock-alarm set 1 on 06:45 Weekdays' "$T/c1/calls" || fail "alarm"
+# the radios are off for now: only the news is offered. An alarm still set to one is said to ring as it
+# will, with the wake sounds. Their lines without the #: they're all back
+ag GET /status | jq -e '[.radios[].id] == ["journal9"]' > /dev/null || fail "radios offered: $(ag GET /status | jq -c '[.radios[].id]')"
+echo 'wake2=radio:skyrock' >> "$T/c1/var/lib/clock/alarms"
+ag GET /status | jq -e '.alarms[1].sound == "all"' > /dev/null || fail "an alarm on a radio that's off"
+sed -i '/^wake2=/d' "$T/c1/var/lib/clock/alarms"
+sed -i 's/^#\([a-z0-9]*|\)/\1/' "$T/c1/etc/clock/radios.conf"
 ag GET /status | jq -e '(.radios | length) >= 20 and (.radios[] | select(.id == "rireetchansons") | .category) == "Humour"
 	and .alarms[0].sound == "all"' > /dev/null || fail "radios in the status"
 ag POST /alarm '{"n":2,"on":true,"time":"07:10","days":"Weekdays","sound":"radio:skyrock"}' > /dev/null

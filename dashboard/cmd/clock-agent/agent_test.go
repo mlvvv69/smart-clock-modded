@@ -362,6 +362,12 @@ func TestAlarmSounds(t *testing.T) {
 	if al, _ = alarms(); al[0].Sound != "all" {
 		t.Fatalf("no sound set: %+v", al[0])
 	}
+	// a radio turned off since: what it will ring with
+	os.WriteFile(dir+"/var/lib/clock/alarms", []byte("alarm1=on 07:00 Weekdays\nwake=radio:gone\nwake2=radio:gone\n"+
+		"wake3=radio:fip\n"), 0644)
+	if al, _ = alarms(); al[0].Sound != "all" || al[1].Sound != "all" || al[2].Sound != "radio:fip" {
+		t.Fatalf("a radio turned off: %+v", al)
+	}
 	for s, want := range map[string]bool{"all": true, "music": true, "radio:skyrock": true,
 		"radio:fip": true, "1-Réveil calme": true, "radio:nostream": false, "radio:bad id": false,
 		"radio:": false, "2-Absent": false, "../x": false, "": false} {
